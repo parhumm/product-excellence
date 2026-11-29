@@ -218,3 +218,10 @@ def test_the_critic_sees_the_sign_in_that_preceded_a_denial():
     assert [a['evidence_after'] for a in earlier['actions']] == ['step-003', 'step-004', 'step-005']
     assert 'at' not in earlier['actions'][0]
     assert prompt_earlier(pages, actions, 'step-000') == {} and prompt_earlier(pages, actions, 'gone') == {}
+    # A continued run is a new browser session: the first visit's sign-in is not this page's context.
+    for i, page in enumerate(pages):
+        page['part'] = 1 if i < 4 else 2
+    continued = prompt_earlier(pages, actions, 'step-005')
+    assert [o['id'] for o in continued['observations']] == ['step-004']
+    assert [a['evidence_after'] for a in continued['actions']] == ['step-005']
+    assert prompt_earlier(pages, actions, 'step-004') == {}

@@ -329,5 +329,6 @@ def test_a_page_size_and_colour_scheme_belong_to_website_missions():
     for viewport in ('100x800','360x800x2','huge','4000x800'):
         with pytest.raises(ValueError):Mission(**web,viewport=viewport)
     with pytest.raises(ValueError,match='website missions'):mission(color_scheme='dark')
+    with pytest.raises(ValueError,match='custom viewport applies to website missions'):mission(viewport='360x800')
     with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'title':{'contains':'a'}}}])
     with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'text':'a','in':'main'}}])

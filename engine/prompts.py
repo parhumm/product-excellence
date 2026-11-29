@@ -234,12 +234,14 @@ def prompt_earlier(observations, actions, evidence_id, count=3):
     if evidence_id not in ids:
         return {}
     at = ids.index(evidence_id)
-    before = observations[max(0, at - count):at]
+    # A continued run opens a new browser session: an earlier visit's pages are not this one's context.
+    part = observations[at].get('part')
+    before = [o for o in observations[:at] if o.get('part') == part][-count:]
     if not before:
         return {}
     pages = [{k: (o[k][:EARLIER_TEXT_CHARS] if k == 'text' else o[k]) for k in ('id', 'url', 'title', 'text') if o.get(k)}
              for o in before]
-    reached = set(ids[at - len(before) + 1:at + 1])
+    reached = {o.get('id') for o in before[1:]} | {evidence_id}
     steps = [a for a in prompt_actions(actions) if a.get('evidence_after') in reached]
     return {'observations': pages, 'actions': steps}
 

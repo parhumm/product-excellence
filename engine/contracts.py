@@ -323,6 +323,7 @@ class Mission(BaseModel):
             if self.mode=='benchmark' or self.competitors or self.persona_id or self.login_identifier or self.login_password:raise ValueError('Android missions do not support benchmark, competitors, personas or sign-in')
             if 'seo_aeo' in self.pillars:raise ValueError('Android missions do not support SEO/AEO')
             if self.color_scheme:raise ValueError('A colour scheme applies to website missions')
+            if 'x' in self.viewport:raise ValueError('A custom viewport applies to website missions')
             for number,step in enumerate(self.scenario,1):
                 oracle=step.check or step.hold
                 if oracle and (oracle.kind in WEB_ORACLES or oracle.in_):raise ValueError(f'Step {number}: {"in" if oracle.in_ else oracle.kind} reads a web page; Android checks read the screen')

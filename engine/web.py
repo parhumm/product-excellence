@@ -23,7 +23,8 @@ REGION=r"""(scope)=>{
     catch(e){return {error:'Not a valid CSS selector: '+scope.selector}}
     found=found.filter(e=>!found.some(o=>o!==e&&o.contains(e)));
     if(!found.length)return {error:scope.landmark?'No <'+scope.landmark+'> region on this page':'Nothing on this page matches '+scope.selector};
-    return {text:lines(found.map(e=>e.innerText).join('\n'))};
+    // innerText of a region that is not rendered is its raw source text, so it reads as nothing.
+    return {text:lines(found.map(e=>!e.checkVisibility||e.checkVisibility()?e.innerText:'').join('\n'))};
   }
   const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(scope.heading);
   const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')];
@@ -37,7 +38,7 @@ REGION=r"""(scope)=>{
   const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{
     const p=n.parentElement;
     if(!p||p.closest('script,style,noscript,template')||!range.intersectsNode(n))return NodeFilter.FILTER_REJECT;
-    return p.checkVisibility&&!p.checkVisibility()?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
+    return p.checkVisibility&&!p.checkVisibility({visibilityProperty:true,checkVisibilityCSS:true})?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
   let text='',last=null;
   for(let n=walker.nextNode();n&&text.length<14000;n=walker.nextNode()){
     const b=block(n.parentElement);if(last&&b!==last)text+='\n';last=b;text+=n.nodeValue.replace(/\s+/g,' ');
@@ -48,10 +49,10 @@ HEAD=r"""(linkText)=>{
   const meta=[...document.querySelectorAll('meta')].map(e=>({name:e.getAttribute('name')||e.getAttribute('http-equiv')||'',property:e.getAttribute('property')||'',content:e.getAttribute('content')||''})).filter(t=>t.name||t.property);
   const link=[...document.querySelectorAll('link[rel]')].map(e=>({rel:e.getAttribute('rel'),href:e.href}));
   const jsonld=[];let errors=0;
-  const flat=v=>{if(Array.isArray(v))v.forEach(flat);else if(v&&typeof v==='object'){if(v['@type'])jsonld.push(v);if(Array.isArray(v['@graph']))v['@graph'].forEach(flat)}};
+  const flat=v=>{if(Array.isArray(v))v.forEach(flat);else if(v&&typeof v==='object'){if(v['@type'])jsonld.push(v);if(v['@graph'])flat(v['@graph'])}};
   for(const s of document.querySelectorAll('script[type="application/ld+json"]')){try{flat(JSON.parse(s.textContent))}catch(e){errors++}}
   const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(linkText);
-  const anchors=want?[...document.querySelectorAll('a[href]')].map(a=>({text:clean(a.innerText||a.getAttribute('aria-label')),href:a.href})).filter(a=>a.text.includes(want)).sort((a,b)=>(b.text===want)-(a.text===want)).slice(0,10):[];
+  const anchors=want?[...document.querySelectorAll('a[href]')].filter(a=>!a.checkVisibility||a.checkVisibility({visibilityProperty:true,checkVisibilityCSS:true})).map(a=>({text:clean(a.innerText||a.getAttribute('aria-label')),href:a.href})).filter(a=>a.text.includes(want)).sort((a,b)=>(b.text===want)-(a.text===want)).slice(0,10):[];
   return {url:location.href,title:document.title,meta,link,jsonld,jsonld_errors:errors,anchors};
 }"""
 

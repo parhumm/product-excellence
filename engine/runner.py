@@ -961,7 +961,8 @@ class Runner:
             if event:await event(message,kind)
         while True:
             # An early stop proves the app arrived, not that anything later in the scenario holds.
-            if until and until in (observation.get('text') or ''):return 'success','Reached '+until[:100],evidence,observation
+            # With an expectation the worker still has to look, so it plans on and finishes with its verdict.
+            if until and not expect and until in (observation.get('text') or ''):return 'success','Reached '+until[:100],evidence,observation
             if len(r['actions'])>=m['max_steps'] or r['ai_calls']>=m['ai_budget']:return 'budget_stop','The shared step or AI-call budget was spent',evidence,observation
             left=deadline-time.monotonic()
             if left<=5:return 'budget_stop','The run reached its time limit',evidence,observation

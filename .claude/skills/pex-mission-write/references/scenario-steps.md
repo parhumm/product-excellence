@@ -10,7 +10,8 @@ Every step is exactly one of these five, plus an optional `name` used only as a 
 - `goal: "…"` — one instruction the AI worker carries out on the screen. Optional `until: {text: "…"}`
   stops the goal early once that text appears. Reaching it proves navigation, nothing later. Add
   `expect: "…"` to say what the page must show once it is reached: the AI worker judges it, and a goal
-  reached short of it fails and becomes a P2 finding. A goal that fails stops every step after it.
+  reached short of it fails and becomes a P2 finding, and the steps after it still run. A goal that
+  does not reach its outcome stops every step after it.
 - `check: {<one fact>, within: N}` — the fact has to become true once inside N seconds. Default 10.
 - `hold: {<one fact>, for: N}` — the fact has to stay true across the whole N seconds.
 - `event: {<one operation>}` — something done to the device or the page rather than to the app.

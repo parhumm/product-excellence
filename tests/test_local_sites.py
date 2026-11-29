@@ -247,6 +247,10 @@ def test_an_approved_hostname_is_held_to_the_address_it_was_checked_at(tmp_path,
         assert remote['status'] == 'blocked' and 'connects directly' in remote['error']
         firefox = run('firefox', browser='firefox')
         assert firefox['status'] == 'blocked' and 'only in Chromium' in firefox['error']
+        # Approval is for this machine: a public answer at the start is refused, not pinned.
+        monkeypatch.setattr(runtime, 'addresses', AsyncMock(return_value=['8.8.8.8']))
+        public = run('public')
+        assert public['status'] == 'blocked' and 'only to this machine' in public['error']
     finally:
         site.shutdown()
         site.server_close()

@@ -480,7 +480,8 @@ class Runner:
                         if m['browser']!='chromium':raise StopRun('An approved local hostname is held to the address it was checked at only in Chromium')
                         try:found=await asyncio.wait_for(addresses(host,port),5)
                         except Exception:raise StopRun(f'{host} does not resolve on this machine')
-                        if not network_allowed(m['url'],m,found):raise StopRun(f'{host} no longer resolves only to this machine')
+                        # Approval is for this machine; a public answer would pin the browser to someone else's server.
+                        if not network_allowed(m['url'],m,found) or not all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in found):raise StopRun(f'{host} no longer resolves only to this machine')
                         pinned[host]=found[:1]
             if remote and not (await netem.status()).get('ok'):raise StopRun('Linux netem runner is not available. Start it from the deployment guide.')
             if not remote and any(profile.get(k,0) for k in ('jitter_ms','loss_pct','reorder_pct','duplicate_pct')):raise StopRun('Browser throttling cannot apply packet loss or jitter. Select a Linux netem runner.')

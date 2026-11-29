@@ -1,7 +1,50 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 — 2026-11-29
 
+- **A scenario can check what a page says about itself.** A check step can
+  assert the page `title`, a `meta` tag, a `link` by rel, a link's `href` found
+  by its text (the link is never opened) and a `jsonld` item by `@type`,
+  `@graph` included. A failed fact says what the page had instead. JSON-LD that
+  does not parse makes the check unavailable, not failed. Websites only.
+- **A text check can look inside one part of the page.** `text` and
+  `text_absent` take `in:`: a landmark, `{heading: …}` for the section under a
+  heading, or `{selector: …}`. Only rendered text counts, and a missing region
+  makes the check unavailable.
+- **A goal can say what it should find.** A goal's `expect:` is judged on the
+  page the goal reached, including a goal stopped early by `until`, on Android
+  too. An unmet expectation fails the step and becomes a P2 finding the critic
+  verifies, and later steps still run. A goal that follows any other step reads
+  the page again before it plans. A skipped step names the step that stopped
+  it, and `required: false` lets a diagnostic check fail without stopping
+  anything.
+- **Any viewport size, and a colour scheme.** Website missions take any
+  `WIDTHxHEIGHT` from 240 to 3840 px a side and `color_scheme: light | dark |
+  no-preference`. Runs with different schemes are not compared. A blocked
+  service worker now gets an inert registration instead of an error, counted
+  in `service_workers_blocked`.
+- **An approved local site stays on this machine.** A run on an unapproved
+  local origin, a private network address or the console's own port is refused
+  when it is submitted, with the reason and, where it can be approved, the exact
+  line to add to `local-sites.json`. An approved hostname is resolved once when
+  the run starts; every answer must be loopback, and Chromium is held to that
+  address and bypasses any system proxy. A Linux netem profile or an egress
+  route is refused for an approved site, and Firefox and WebKit open only
+  `localhost` or loopback-address origins. Requests the browser policy blocked
+  are counted in the report and warn the gate.
+- **Verification judges findings in context.** The critic sees the three
+  observations before a finding and the actions between them, so a denial is
+  judged against the sign-in that came before it. Privacy masks are recorded as
+  `screenshot_masks` and shown to the reviewers, so a masked field is not
+  reported as a defect. An open info-only observation no longer warns the gate.
+- **Observations stay accurate on pages that change.** Control IDs from the
+  previous observation are cleared, controls in the viewport come first under
+  the 120-control cap, a native `<label>` names its control, and a visible
+  `tabindex="0"` region can be focused and scrolled with the keyboard. A page
+  without a body is observed as `body_present: false` instead of failing.
+- **The CLI is scriptable.** `run --wait --json` and `continue --wait --json`
+  print one JSON object, and `import <file> --update <id>` replaces only the
+  fields in the file. `GET /api/missions/{id}` returns one mission.
 - **The landing page describes the shareable HTML report and the benchmark
   playbook.**
 

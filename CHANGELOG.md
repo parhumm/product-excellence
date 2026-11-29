@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 — 2026-11-29
 
 - **A worker can reach clickable cells and scroll the right region.** The
   control map lists an element whose pointer cursor is the only sign it can be

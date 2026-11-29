@@ -15,8 +15,8 @@ SPEEDS={'gsm':(0.014,0.014,650),'edge':(0.24,0.2,420),'umts':(0.384,0.128,200),'
 REGION=r"""(scope)=>{
   const LANDMARK={main:'main,[role=main]',header:'header,[role=banner]',footer:'footer,[role=contentinfo]',nav:'nav,[role=navigation]',aside:'aside,[role=complementary]'};
   if(!document.body)return {error:'The page has no body yet'};
-  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility.
-  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&!!e.parentElement&&shown(e.parentElement,o);
+  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility, its own too.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&(!o||getComputedStyle(e).visibility==='visible')&&!!e.parentElement&&shown(e.parentElement,o);
   // Whitespace between blocks would otherwise leave blank and space-padded lines.
   const lines=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).join('\n').slice(0,14000);
   if(scope.landmark||scope.selector){
@@ -48,8 +48,8 @@ REGION=r"""(scope)=>{
   return {text:lines(text)};
 }"""
 HEAD=r"""(linkText)=>{
-  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility.
-  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&!!e.parentElement&&shown(e.parentElement,o);
+  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility, its own too.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&(!o||getComputedStyle(e).visibility==='visible')&&!!e.parentElement&&shown(e.parentElement,o);
   const meta=[...document.querySelectorAll('meta')].map(e=>({name:e.getAttribute('name')||e.getAttribute('http-equiv')||'',property:e.getAttribute('property')||'',content:e.getAttribute('content')||''})).filter(t=>t.name||t.property);
   const link=[...document.querySelectorAll('link[rel]')].map(e=>({rel:e.getAttribute('rel'),href:e.href}));
   const jsonld=[];let errors=0;

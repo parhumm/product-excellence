@@ -56,7 +56,7 @@ SITE = """<!doctype html><html><head><meta charset="utf-8"><title>Atomic Habits 
 <script type="application/ld+json">{"@graph":[{"@type":"Book","name":"Atomic Habits","author":{"@type":"Person","name":"James Clear"}}]}</script>
 <script type="application/ld+json">{broken</script>
 <script type="application/ld+json">{"@graph":{"@type":"Offer","price":"9"}}</script></head>
-<body><header>Shop header</header><main><h2>Details</h2><p>Hardcover, <b>320</b> pages<span style="display:contents">, signed</span></p><p hidden>secret draft</p><p style="visibility:hidden">invisible draft</p>
+<body><header>Shop header</header><main><h2>Details</h2><p>Hardcover, <b>320</b> pages<span style="display:contents">, signed</span><span style="display:contents;visibility:hidden"> by hand</span></p><p hidden>secret draft</p><p style="visibility:hidden">invisible draft</p>
 <h3>Format</h3><p>Paperback too</p><h2>Reviews</h2><p>Five stars</p></main><aside>Related: Deep Work</aside><section id="plan" style="display:contents"><p>Paid plan</p></section><footer hidden>Hidden footer</footer>
 <a href="/buy/hidden" hidden>Buy now</a><a href="/buy/atomic">Buy now</a><span style="display:contents"><a href="/buy/gift">Buy now as a gift</a></span><a href="/buy/other">Buy now for a friend</a>
 <script>navigator.serviceWorker.register('/sw.js').then(reg=>{document.body.dataset.sw=String(reg.waiting===null)})</script></body></html>"""

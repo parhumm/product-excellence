@@ -56,9 +56,9 @@ SITE = """<!doctype html><html><head><meta charset="utf-8"><title>Atomic Habits 
 <script type="application/ld+json">{"@graph":[{"@type":"Book","name":"Atomic Habits","author":{"@type":"Person","name":"James Clear"}}]}</script>
 <script type="application/ld+json">{broken</script>
 <script type="application/ld+json">{"@graph":{"@type":"Offer","price":"9"}}</script></head>
-<body><header>Shop header</header><main><h2>Details</h2><p>Hardcover, <b>320</b> pages</p><p hidden>secret draft</p><p style="visibility:hidden">invisible draft</p>
-<h3>Format</h3><p>Paperback too</p><h2>Reviews</h2><p>Five stars</p></main><aside>Related: Deep Work</aside><footer hidden>Hidden footer</footer>
-<a href="/buy/hidden" hidden>Buy now</a><a href="/buy/atomic">Buy now</a><a href="/buy/other">Buy now for a friend</a>
+<body><header>Shop header</header><main><h2>Details</h2><p>Hardcover, <b>320</b> pages<span style="display:contents">, signed</span></p><p hidden>secret draft</p><p style="visibility:hidden">invisible draft</p>
+<h3>Format</h3><p>Paperback too</p><h2>Reviews</h2><p>Five stars</p></main><aside>Related: Deep Work</aside><section id="plan" style="display:contents"><p>Paid plan</p></section><footer hidden>Hidden footer</footer>
+<a href="/buy/hidden" hidden>Buy now</a><a href="/buy/atomic">Buy now</a><span style="display:contents"><a href="/buy/gift">Buy now as a gift</a></span><a href="/buy/other">Buy now for a friend</a>
 <script>navigator.serviceWorker.register('/sw.js').then(reg=>{document.body.dataset.sw=String(reg.waiting===null)})</script></body></html>"""
 
 
@@ -84,6 +84,7 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
         main = await page.evaluate(REGION, {'landmark': 'main'})
         missing = await page.evaluate(REGION, {'landmark': 'nav'})
         hidden = await page.evaluate(REGION, {'landmark': 'footer'})
+        contents = await page.evaluate(REGION, {'selector': '#plan'})
         invalid = await page.evaluate(REGION, {'selector': 'p[['})
         head = await page.evaluate(HEAD, 'Buy now')
         blocked = await page.evaluate('window.__pex.service_workers_blocked')
@@ -91,15 +92,17 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
         await browser.close()
 
     # A section runs to the next heading of its own level, so a subsection stays in and hidden text stays out.
-    assert details['text'].split('\n') == ['Hardcover, 320 pages', 'Format', 'Paperback too']
+    assert details['text'].split('\n') == ['Hardcover, 320 pages, signed', 'Format', 'Paperback too']
     assert 'Five stars' in main['text'] and 'Deep Work' not in main['text']
     # A region that is there but not rendered reads as nothing, not as its source text.
     assert hidden == {'text': ''}
+    # display:contents has no box of its own, but what it holds is on screen.
+    assert contents == {'text': 'Paid plan'}
     assert missing == {'error': 'No <nav> region on this page'} and invalid['error'].startswith('Not a valid CSS selector')
     assert head['title'] == 'Atomic Habits — Shop' and {'name': 'description', 'property': '', 'content': 'Tiny changes'} in head['meta']
     assert {'rel': 'canonical', 'href': 'https://example.test/book/atomic'} in head['link']
     assert [i['@type'] for i in head['jsonld']] == ['Book', 'Offer'] and head['jsonld_errors'] == 1
     # A hidden link is not a link a person can follow. The exact text is listed first, and every address is absolute.
-    assert [a['href'] for a in head['anchors']] == ['https://example.test/buy/atomic', 'https://example.test/buy/other']
+    assert [a['href'] for a in head['anchors']] == ['https://example.test/buy/atomic', 'https://example.test/buy/gift', 'https://example.test/buy/other']
     # The site's own registration code ran on its normal path: no error, no worker, one attempt counted.
     assert errors == [] and worker == 'true' and blocked == 1

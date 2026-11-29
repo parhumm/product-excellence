@@ -15,6 +15,8 @@ SPEEDS={'gsm':(0.014,0.014,650),'edge':(0.24,0.2,420),'umts':(0.384,0.128,200),'
 REGION=r"""(scope)=>{
   const LANDMARK={main:'main,[role=main]',header:'header,[role=banner]',footer:'footer,[role=contentinfo]',nav:'nav,[role=navigation]',aside:'aside,[role=complementary]'};
   if(!document.body)return {error:'The page has no body yet'};
+  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&!!e.parentElement&&shown(e.parentElement,o);
   // Whitespace between blocks would otherwise leave blank and space-padded lines.
   const lines=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).join('\n').slice(0,14000);
   if(scope.landmark||scope.selector){
@@ -24,7 +26,7 @@ REGION=r"""(scope)=>{
     found=found.filter(e=>!found.some(o=>o!==e&&o.contains(e)));
     if(!found.length)return {error:scope.landmark?'No <'+scope.landmark+'> region on this page':'Nothing on this page matches '+scope.selector};
     // innerText of a region that is not rendered is its raw source text, so it reads as nothing.
-    return {text:lines(found.map(e=>!e.checkVisibility||e.checkVisibility()?e.innerText:'').join('\n'))};
+    return {text:lines(found.map(e=>shown(e)?e.innerText:'').join('\n'))};
   }
   const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(scope.heading);
   const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')];
@@ -34,11 +36,11 @@ REGION=r"""(scope)=>{
   const end=headings.slice(headings.indexOf(heading)+1).find(h=>level(h)<=level(heading));
   const range=document.createRange();range.setStartAfter(heading);
   if(end)range.setEndBefore(end);else range.setEndAfter(document.body.lastChild||document.body);
-  const block=e=>{while(e&&e!==document.body&&getComputedStyle(e).display.startsWith('inline'))e=e.parentElement;return e};
+  const block=e=>{while(e&&e!==document.body&&/^(inline|contents)/.test(getComputedStyle(e).display))e=e.parentElement;return e};
   const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{
     const p=n.parentElement;
     if(!p||p.closest('script,style,noscript,template')||!range.intersectsNode(n))return NodeFilter.FILTER_REJECT;
-    return p.checkVisibility&&!p.checkVisibility({visibilityProperty:true,checkVisibilityCSS:true})?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
+    return !shown(p,VIS)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
   let text='',last=null;
   for(let n=walker.nextNode();n&&text.length<14000;n=walker.nextNode()){
     const b=block(n.parentElement);if(last&&b!==last)text+='\n';last=b;text+=n.nodeValue.replace(/\s+/g,' ');
@@ -46,13 +48,15 @@ REGION=r"""(scope)=>{
   return {text:lines(text)};
 }"""
 HEAD=r"""(linkText)=>{
+  // Rendered, or display:contents (no box of its own) with rendered surroundings; o adds CSS visibility.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&!!e.parentElement&&shown(e.parentElement,o);
   const meta=[...document.querySelectorAll('meta')].map(e=>({name:e.getAttribute('name')||e.getAttribute('http-equiv')||'',property:e.getAttribute('property')||'',content:e.getAttribute('content')||''})).filter(t=>t.name||t.property);
   const link=[...document.querySelectorAll('link[rel]')].map(e=>({rel:e.getAttribute('rel'),href:e.href}));
   const jsonld=[];let errors=0;
   const flat=v=>{if(Array.isArray(v))v.forEach(flat);else if(v&&typeof v==='object'){if(v['@type'])jsonld.push(v);if(v['@graph'])flat(v['@graph'])}};
   for(const s of document.querySelectorAll('script[type="application/ld+json"]')){try{flat(JSON.parse(s.textContent))}catch(e){errors++}}
   const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(linkText);
-  const anchors=want?[...document.querySelectorAll('a[href]')].filter(a=>!a.checkVisibility||a.checkVisibility({visibilityProperty:true,checkVisibilityCSS:true})).map(a=>({text:clean(a.innerText||a.getAttribute('aria-label')),href:a.href})).filter(a=>a.text.includes(want)).sort((a,b)=>(b.text===want)-(a.text===want)).slice(0,10):[];
+  const anchors=want?[...document.querySelectorAll('a[href]')].filter(a=>shown(a,VIS)).map(a=>({text:clean(a.innerText||a.getAttribute('aria-label')),href:a.href})).filter(a=>a.text.includes(want)).sort((a,b)=>(b.text===want)-(a.text===want)).slice(0,10):[];
   return {url:location.href,title:document.title,meta,link,jsonld,jsonld_errors:errors,anchors};
 }"""
 

@@ -7,6 +7,27 @@ SCRIPT = pathlib.Path(__file__).resolve().parents[1].joinpath('engine/observe.js
 
 
 @pytest.mark.asyncio
+async def test_focusable_nested_report_can_scroll_with_the_keyboard():
+    playwright = pytest.importorskip('playwright.async_api')
+    async with playwright.async_playwright() as p:
+        browser = await p.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.set_content('<div tabindex="0" aria-label="Access Log" style="height:150px;overflow:auto">'
+                                   '<p style="height:900px">Real report rows</p></div><div style="height:1500px"></div>')
+            controls = (await page.evaluate(SCRIPT))['controls']
+            report = next(c for c in controls if c['text'] == 'Access Log')
+            assert report['role'] == '' and report['tag'] == 'div'
+            target = page.locator(f'[data-pex-id="{report["id"]}"]')
+            await target.focus()
+            await target.press('End')
+            await page.wait_for_function('document.querySelector("[tabindex]").scrollTop > 0')
+            assert await page.evaluate('scrollY') == 0
+        finally:
+            await browser.close()
+
+
+@pytest.mark.asyncio
 async def test_visible_controls_and_native_labels_survive_a_long_page():
     playwright = pytest.importorskip('playwright.async_api')
     async with playwright.async_playwright() as p:

@@ -177,3 +177,53 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
         ('Buy now', '/buy/atomic'), ('Buy now', '/buy/contents'), ('Buy now as a gift', '/buy/gift'), ('Buy now for a friend', '/buy/other')]
     # The site's own registration code ran on its normal path: no error, no worker, one attempt counted.
     assert errors == [] and worker == 'true' and blocked == 1
+
+
+# Day cells as many date pickers draw them: a table whose parent handles the click, only the cursor
+# saying a cell can be picked. Around them, the shapes the collector must not turn into extra controls.
+CELLS = """<!doctype html><meta charset="utf-8"><style>.day{cursor:pointer}.gone{cursor:not-allowed}</style><body style="margin:0">
+<table id="month"><tr><td class="day">30</td><td class="day" aria-disabled="true">31</td><td class="gone">1</td>
+<td class="day"><span>2</span></td><td class="day" aria-label="3 December, today">3</td></tr></table>
+<div style="cursor:pointer" id="card"><a href="/item">Open item</a> and its description</div>
+<div style="cursor:pointer"><span>Nested</span> <b>pointer text</b></div>
+<svg width="60" height="60"><rect style="cursor:pointer" aria-label="Region" width="60" height="60"></rect></svg>
+<div style="cursor:pointer;width:40px;height:20px"></div>
+<label style="cursor:pointer">Remember me <input type="checkbox"></label>
+<script>document.getElementById('month').onclick=e=>document.body.dataset.picked=e.target.closest('td').textContent</script>
+</body>"""
+
+
+@pytest.mark.asyncio
+async def test_pointer_styled_cells_become_controls_and_their_ids_do_not_outlive_them():
+    playwright = pytest.importorskip('playwright.async_api')
+    async with playwright.async_playwright() as p:
+        browser = await p.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.set_content(CELLS)
+            controls = (await page.evaluate(SCRIPT))['controls']
+            named = {c['text']: c for c in controls}
+            # One control per cell, named by its own text or label; a disabled day says so; a not-allowed day is left out.
+            assert {'30', '31', '2', '3 December, today'} <= set(named) and '1' not in named
+            assert named['31']['disabled'] is True and named['30']['disabled'] is False
+            assert named['30']['tag'] == 'td' and named['30']['role'] == ''
+            # A box holding a link is the link's, a pointer area inherits nothing to list twice, and an unnamed
+            # box, an SVG shape and a label whose field is already listed are not controls of their own.
+            assert 'Open item' in named and not any('description' in t for t in named)
+            assert [t for t in named if 'pointer text' in t] == ['Nested pointer text']
+            assert 'Region' not in named and not any(c['tag'] in ('rect', 'svg', 'label') for c in controls)
+            assert sum(c['tag'] == 'input' for c in controls) == 1
+            await page.locator(f'[data-pex-id="{named["2"]["id"]}"]').click()
+            assert await page.evaluate('document.body.dataset.picked') == '2'
+            # The next month replaces the cells: the old IDs point at nothing until the page is observed again.
+            await page.evaluate('document.getElementById("month").innerHTML=\'<tr><td class="day">30</td><td class="day">1</td></tr>\'')
+            assert await page.locator(f'[data-pex-id="{named["30"]["id"]}"]').count() == 0
+            fresh = (await page.evaluate(SCRIPT))['controls']
+            day = next(c for c in fresh if c['text'] == '1')
+            assert await page.locator(f'[data-pex-id="{day["id"]}"]').count() == 1
+            # A page with thousands of plain elements is still observed promptly.
+            await page.set_content('<div>' + '<p><span>row</span> <i>cell</i></p>' * 4000 + '</div>')
+            took = await page.evaluate(f'(()=>{{const t=performance.now();({SCRIPT})();return performance.now()-t}})()')
+            assert took < 1500, took
+        finally:
+            await browser.close()

@@ -216,7 +216,7 @@ def prompt_findings(findings):
 def prompt_actions(actions):
     """Action history without timestamps and the model's own outcome label."""
     keep = ('type', 'target', 'value', 'reason', 'step', 'status', 'error',
-            'evidence_before', 'evidence_after', 'state_changed')
+            'evidence_before', 'evidence_after', 'state_changed', 'scrolled')
     return [{k: a[k] for k in keep if k in a} for a in actions or []]
 
 

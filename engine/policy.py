@@ -153,8 +153,25 @@ def action_allowed(action, mission, target=None, controls=None):
                 return False,'Type exactly '+PASSWORD_PLACEHOLDER+' into the password field; the stored sign-in password is filled for you'
             return True,''
         if target.get('input_type') in ('password','file') or SENSITIVE.search(target.get('text','')): return False,'Return action ask with this field as target and a short name of the value in value; the operator supplies it. Never invent it.'
-    if kind=='press' and action.get('value') not in ('Tab','Escape','ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End'):
-        # Enter inside a search box is how many sites run a search, and some expose no submit control.
-        if not (action.get('value')=='Enter' and (target or {}).get('input_type')=='search'):
-            return False,'Key may submit a form; use an explicitly identified control'
+    if kind=='press':
+        key=action.get('value')
+        if key not in KEYS.values():return False,f'press value {key!r} is not a supported key; use one of '+', '.join(KEYS.values())
+        if key in ('Enter','Space'):
+            if activates(target):
+                # A key that activates a link or button is a click by keyboard, so the click checks apply.
+                if RISKY.search((target.get('text') or '')+' '+(target.get('href') or '')):return False,'Payment, publication or destructive control blocked'
+            # Enter inside a search box is how many sites run a search, and some expose no submit control.
+            elif not (key=='Enter' and (target or {}).get('input_type')=='search'):
+                return False,f'{key} may submit a form, so it is pressed only on a current link or button given as target, or Enter in a search field'
     return True,''
+
+# The keys press accepts, in the spelling the browser expects; a worker's ENTER or end means the same key.
+KEYS={k.lower():k for k in ('Tab','Escape','ArrowDown','ArrowUp','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown','Enter','Space')}
+def key_name(value):
+    return KEYS.get(str(value or '').strip().lower(),value)
+
+def activates(target):
+    """A current link or button: Enter or Space on it does what a click does, and submits no form field."""
+    t=target or {}
+    return ((t.get('tag')=='a' and bool(t.get('href'))) or t.get('tag')=='button'
+            or (t.get('tag')=='input' and t.get('input_type') in ('button','submit')) or t.get('role') in ('button','link'))

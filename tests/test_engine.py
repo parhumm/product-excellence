@@ -1,5 +1,5 @@
 import pytest
-from engine.policy import PASSWORD_PLACEHOLDER,allowed_url,allowed_hosts,own_hosts,action_allowed,mutation_allowed,redact,safe_url
+from engine.policy import PASSWORD_PLACEHOLDER,allowed_url,allowed_hosts,own_hosts,action_allowed,mutation_allowed,redact,safe_url,key_name
 from engine.contracts import Mission,NetworkProfile
 from engine.runner import describe
 from engine.evaluate import evaluate,compare_runs
@@ -83,12 +83,33 @@ def test_open_url_from_either_field_and_precise_refusal():
  assert not ok and 'evil.example' in reason and 'allowed hosts' in reason
  ok,reason=action_allowed({'type':'open','target':'','value':''},M)
  assert not ok and 'value' in reason
+def test_keyboard_activation_follows_the_click_rules():
+ press=lambda key,target=None:action_allowed({'type':'press','value':key},M,target)
+ # Enter or Space on a current link or button does what a click does, so it is allowed where a click is.
+ for target in [{'tag':'a','href':'https://www.example.com/report','text':'Refresh'},{'tag':'button','text':'Next month'},
+                {'tag':'input','input_type':'submit','text':'Search'},{'tag':'div','role':'button','text':'Apply'},{'tag':'span','role':'link','text':'Details'}]:
+  assert press('Enter',target)[0] and press('Space',target)[0],target
+ # ... and refused where a click is.
+ for target in [{'tag':'a','href':'https://www.example.com/account/delete','text':'Account'},{'tag':'button','text':'Pay now'}]:
+  ok,why=press('Enter',target);assert not ok and 'destructive' in why
+ # An anchor without href, a form field, a plain region or no target at all could submit a form or do nothing a person sees.
+ for target in [None,{'tag':'a','href':'','text':'Refresh'},{'tag':'input','input_type':'text'},{'tag':'textarea'},{'tag':'div','text':'Access log'}]:
+  ok,why=press('Enter',target);assert not ok and 'link or button' in why,target
+ assert press('Enter',{'tag':'input','input_type':'search'})[0] and not press('Space',{'tag':'input','input_type':'search'})[0]
+ for key in ['PageUp','PageDown','End','Tab','Escape']:assert press(key)[0]
+ # A combination or an unknown key is refused with the keys that are accepted.
+ for key in ['Control+Enter','Shift+Tab','F5','Meta+a','enter','']:
+  ok,why=press(key);assert not ok and 'ArrowDown' in why and 'PageDown' in why,key
+def test_key_names_are_canonical():
+ assert [key_name(k) for k in ['ENTER','end',' pagedown ','Escape','space']]==['Enter','End','PageDown','Escape','Space']
+ assert key_name('Control+Enter')=='Control+Enter' and key_name(None) is None
 def test_action_descriptions():
  card={'id':'pex-24','text':'رایگان\nمسیر شغلی','href':'https://example.com/books/the-squiggly-career'}
  assert describe({'type':'click'},card)=='Click «مسیر شغلی» → /books/the-squiggly-career'
  opened=describe({'type':'open','value':'https://example.com/x?token=abc'})
  assert opened.startswith('Open https://example.com/x?token=') and 'abc' not in opened
  assert describe({'type':'scroll','value':'down'})=='Scroll down'
+ assert describe({'type':'scroll','value':'up'},{'id':'pex-3','text':'Access log'})=='Scroll up in «Access log»'
  assert describe({'type':'click'},None)=='Click'
  assert describe({'type':'invalid'})=='Malformed AI response'
 def test_redaction():
@@ -194,6 +215,11 @@ def test_scores_deduct_by_severity_and_never_invent_an_unevaluated_pillar():
  assert dismissed['functionality']['score']==100 and dismissed['overall']['score']==100
  unevaluated=scores(run_fixture(coverage={},status='failed'))
  assert unevaluated['overall']=={'score':None,'scored':0,'of':3}
+
+def test_a_passing_gate_speaks_only_for_its_own_mission():
+ from engine.outcomes import executive_summary
+ facts=executive_summary(run_fixture(gate='pass',findings=[]))['summary']
+ assert "Release check: no blockers found in this mission's verified checks." in facts and 'release' not in facts.split('Release check:')[1].split('.')[0]
 
 def test_a_continued_run_reports_every_visit():
  """One report over several visits: the summary says so, and the export lists each part's evidence."""

@@ -5,6 +5,55 @@ import pytest
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1].joinpath('engine/observe.js').read_text()
 
+
+@pytest.mark.asyncio
+async def test_visible_controls_and_native_labels_survive_a_long_page():
+    playwright = pytest.importorskip('playwright.async_api')
+    async with playwright.async_playwright() as p:
+        browser = await p.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.set_content(''.join(f'<p><a href="#">Report {i}</a></p>' for i in range(200)) +
+                                   '<div style="position:fixed;bottom:0;background:white"><label>Start date<input type="date"></label><button>Apply</button></div>')
+            controls = (await page.evaluate(SCRIPT))['controls']
+            assert len(controls) == 120
+            by_label = {c['text']: c for c in controls}
+            assert by_label['Apply']['tag'] == 'button'
+            assert by_label['Start date']['input_type'] == 'date'
+            assert 'Report 0' in by_label
+        finally:
+            await browser.close()
+
+
+@pytest.mark.asyncio
+async def test_control_ids_remain_unambiguous_after_controls_hide_or_are_cloned():
+    playwright = pytest.importorskip('playwright.async_api')
+    async with playwright.async_playwright() as p:
+        browser = await p.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.set_content('<button id="old">Old</button><button id="current" onclick="this.textContent=\'Clicked\'">Current</button>')
+            await page.evaluate(SCRIPT)
+            await page.locator('#old').evaluate('(e)=>e.hidden=true')
+            controls = (await page.evaluate(SCRIPT))['controls']
+            assert len(controls) == 1
+            target = page.locator(f'[data-pex-id="{controls[0]["id"]}"]')
+            assert await target.count() == 1
+            await target.click()
+            assert await page.locator('#current').inner_text() == 'Clicked'
+            await page.locator('#current').evaluate('(e)=>document.body.append(e.cloneNode(true))')
+            controls = (await page.evaluate(SCRIPT))['controls']
+            assert len(controls) == 2
+            for control in controls:
+                assert await page.locator(f'[data-pex-id="{control["id"]}"]').count() == 1
+            assert await page.locator('#old').get_attribute('data-pex-id') is None
+            await page.evaluate('document.body.remove()')
+            empty = await page.evaluate(SCRIPT)
+            assert empty['text'] == '' and empty['controls'] == []
+            assert empty['metadata']['body_present'] is False
+        finally:
+            await browser.close()
+
 # A captcha checkbox as sites really build one: a div with a role, labelled by a sibling that
 # also carries a ticking countdown. The second row is the same widget left over from a previous
 # screen, still in the DOM but painted under the app, so no click could ever reach it.

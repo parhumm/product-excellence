@@ -496,7 +496,8 @@ class Runner:
                 browser=await getattr(pw,m['browser']).connect(connection['endpoint'])
             else:
                 # The browser connects to the address the guard checked, whatever the name answers later.
-                pin=[f'--host-resolver-rules=MAP {h} {f"[{a[0]}]" if ":" in a[0] else a[0]}' for h,a in pinned.items()]
+                # A system proxy would resolve the name itself, so a pinned name is reached directly.
+                pin=[f'--host-resolver-rules=MAP {h} {f"[{a[0]}]" if ":" in a[0] else a[0]}' for h,a in pinned.items()]+(['--proxy-server=direct://'] if pinned else [])
                 browser=await getattr(pw,m['browser']).launch(headless=True,args=pin)
             size=viewport_of(m['viewport'])
             options={'viewport':size,'locale':m['locale'],'service_workers':'block','accept_downloads':False,'record_video_dir':str(folder/'video'),'record_video_size':size}

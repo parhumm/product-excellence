@@ -197,6 +197,15 @@ def test_an_approved_hostname_is_held_to_the_address_it_was_checked_at(tmp_path,
     url = f'http://pex-pinned.test:{site.server_port}/'
     approval.write_text(json.dumps([url.rstrip('/')]))
     answers = []
+    from playwright.async_api import BrowserType
+    launch = BrowserType.launch
+
+    async def behind_a_proxy(self, **options):
+        # A proxy setting made before the runner's own, as a system proxy is; a proxy would resolve the name itself.
+        options['args'] = [f'--proxy-server=http://127.0.0.1:{site.server_port}', *options.get('args', [])]
+        return await launch(self, **options)
+
+    monkeypatch.setattr(BrowserType, 'launch', behind_a_proxy)
 
     async def rebinding(host, port):
         # The first answer is the one checked; any later one points at another private network.
@@ -229,7 +238,8 @@ def test_an_approved_hostname_is_held_to_the_address_it_was_checked_at(tmp_path,
     try:
         pinned = run('pinned')
         assert pinned['status'] == 'completed', pinned.get('error')
-        assert any(o['title'] == 'Pinned site' for o in pinned['observations']) and '/' in requests
+        # Asked for the path directly; through the proxy it would be asked for the absolute URL.
+        assert any(o['title'] == 'Pinned site' for o in pinned['observations']) and requests and set(requests) <= {'/', '/favicon.ico'}
         # Resolved once, at the start; the rebinding answer was never asked for, let alone used.
         assert answers == ['pex-pinned.test'] and not pinned.get('blocked_request_log')
         # A browser elsewhere, or one behind a proxy, would open its own loopback instead of this Mac's.

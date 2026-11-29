@@ -250,8 +250,8 @@ coverage incomplete.
 An approved site is reached only by a browser on this Mac that connects
 directly: a run with a Linux netem profile or an egress route is refused. An
 approved hostname such as `shop-test.local` is resolved once when the run
-starts, and Chromium is held to that checked loopback address for the whole run,
-so a changed DNS answer cannot redirect it. Firefox and WebKit can open an
+starts, and Chromium is held to that checked address for the whole run and
+bypasses any system proxy, so a changed DNS answer cannot redirect it. Firefox and WebKit can open an
 approved `localhost` or loopback-address origin, but not an approved hostname.
 
 This file is local configuration and is never part of a shared mission or

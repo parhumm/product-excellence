@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **A worker can reach clickable cells and scroll the right region.** The
+  control map lists an element whose pointer cursor is the only sign it can be
+  clicked, such as a date picker's day cell, and marks an element that scrolls
+  by itself `scrollable`. A `scroll` aimed at it moves that region, not the
+  page, and records where it started and stopped. `aria-disabled` cells say
+  they are disabled; `cursor: not-allowed` cells are left out.
+- **Enter and Space work on a named link or button.** They are checked as a
+  click is, so a payment, publishing or deletion control stays refused. A key in
+  another case means the same key, PageUp and PageDown are accepted, and a
+  refused key lists the keys that are.
+- **A refused action is not tried again.** Repeating an action the policy
+  already refused in the same goal ends the goal, and the worker sees the
+  refusals so far.
+- **A menu option is chosen by label or by value.** Two options with the same
+  name, a disabled option or a missing one fail the action with the options
+  listed; nothing else is chosen.
+- **A passing gate speaks for its own mission.** The summary reads “no blockers
+  found in this mission's verified checks”.
+
 ## 1.10.0 — 2026-11-29
 
 - **A scenario can check what a page says about itself.** A check step can

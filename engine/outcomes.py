@@ -18,7 +18,7 @@ STATUS_HEADLINE={'completed':'The run finished','blocked':'The journey did not r
                  'failed':'The run failed before it finished','cancelled':'The run was stopped',
                  'interrupted':'The run was interrupted by a service restart'}
 GATE_WORDS={'block':'blocked by a confirmed serious finding','warn':'review before release',
-            'pass':'nothing blocks release','not_evaluated':'not evaluated'}
+            'pass':"no blockers found in this mission's verified checks",'not_evaluated':'not evaluated'}
 
 def plain_headline(run):
     """The one sentence a reader sees first: what happened, in their words."""

@@ -58,7 +58,7 @@ const timelineText=r=>lines(['## Journey timeline',...(r.observations||[]).flatM
 const evidenceText=(r,o)=>{const m=o?.metrics||{};return lines(['## Browser evidence',o.title||'Page observation',o.url,date(o.at),
 'Largest contentful paint: '+ms(m.lcp),'Cumulative layout shift: '+(typeof m.cls==='number'?m.cls.toFixed(3):'Not observed'),
 'Interaction to next paint: '+ms(m.inp),'Time to first byte: '+ms(m.ttfb_ms),LAB])};
-const blockedLine=r=>r.policy_blocked_requests?`The read-only policy blocked ${r.policy_blocked_requests} request${r.policy_blocked_requests===1?'':'s'} that would have changed data on the site.`:'No request tried to change data on the site.';
+const blockedLine=r=>r.policy_blocked_requests?`The browser policy blocked ${r.policy_blocked_requests} request${r.policy_blocked_requests===1?'':'s'}; affected checks may be incomplete.`:'No requests were blocked by the browser policy.';
 const checkLine=c=>(c.step?'Step '+c.step:'At the start')+': '+(c.route_name||'')+' · '+(c.status==='verified'?'exits from '+c.observed_ip:c.status+(c.error?' · '+c.error:''));
 const conditionsText=r=>lines(['## Run conditions','Network: '+networkName(r)+'. '+(r.network_applied?.scope||'Not yet applied.'),
 'Route: '+(r.egress?.name||'Direct connection'),r.egress?.verification||'',...(r.route_checks||[]).map(checkLine),blockedLine(r)]);
@@ -215,9 +215,12 @@ const targetHelp=available=>{const base='Websites and Android apps are managed u
 // runs on an Android device and in a browser page; the target decides which.
 const STEP_KINDS={goal:'Goal for the AI worker',check:'Check a fact',hold:'Hold a fact',event:'Do something to the app',manual:'Ask the operator'};
 const EVENT_KINDS={route:'Change the way out',network:'Switch transport',speed:'Shape link speed',delay_ms:'Add network delay',wait:'Wait',home:'Send to the background',kill:'Kill the app / drop the page',back:'Go back',relaunch:'Start again',deep_link:'Open a link',open_notification:'Open a notification'};
-const ORACLE_KINDS={text:'Text is on screen',text_absent:'Text is not on screen',screen:'Screen (activity or page address)',playing:'Playback',notification:'Notification posted',no_crash:'No crash or ANR'};
+const ORACLE_KINDS={text:'Text is on screen',text_absent:'Text is not on screen',screen:'Screen (activity or page address)',playing:'Playback',notification:'Notification posted',no_crash:'No crash or ANR',
+title:'Page title (web)',meta:'Meta tag (web)',link:'Head link (web)',href:'Where a link points (web)',jsonld:'Structured data, JSON-LD (web)'};
+const LANDMARKS={main:'the page <main>',header:'the header',footer:'the footer',nav:'the navigation',aside:'the sidebar'};
 const EVENT_DEFAULT={route:'direct',network:'wifi',speed:'edge',delay_ms:300,wait:10,home:true,kill:true,back:true,relaunch:true,deep_link:'https://',open_notification:''};
-const ORACLE_DEFAULT={text:'',text_absent:'',screen:{contains:''},playing:true,notification:{text:'',present:true},no_crash:true};
+const ORACLE_DEFAULT={text:'',text_absent:'',screen:{contains:''},playing:true,notification:{text:'',present:true},no_crash:true,
+title:{contains:''},meta:{name:'description',contains:''},link:{rel:'canonical',href_contains:''},href:{text:'',contains:''},jsonld:{type:'',field:''}};
 const routeName=id=>id==='direct'?'Direct connection':((state.egresss||[]).find(e=>e.id===id)?.name||'missing route '+id);
 // A route the operator picked and then deleted stays visible as wrong; it never becomes direct on its own.
 const routeOptions=v=>option('direct','Direct connection',v)+(state.egresss||[]).map(e=>option(e.id,e.name,v)).join('')+(v&&v!=='direct'&&!(state.egresss||[]).some(e=>e.id===v)?option(v,'Missing route '+v,v):'');
@@ -244,13 +247,16 @@ else ceiling+=60}
 return {committed,ceiling:committed+ceiling+60}}
 // One readable line per step, used in the draft preview and anywhere a scenario is summarised.
 function describeStep(s){const k=stepKind(s);
-if(k==='goal')return 'Goal: '+s.goal+(s.until&&s.until.text?' · stops early at "'+s.until.text+'"':'');
+if(k==='goal')return 'Goal: '+s.goal+(s.expect?' · expects: '+s.expect:'')+(s.until&&s.until.text?' · stops early at "'+s.until.text+'"':'');
 if(k==='manual')return 'Operator: '+s.manual+(s.ask?' · asks for '+s.ask:'')+' · up to '+(s.timeout||300)+' s';
 if(k==='event'){const e=eventKind(s.event),v=s.event[e];
 if(e==='route')return 'Event: '+EVENT_KINDS.route+' · '+routeName(v)+(s.event.speed?' · '+s.event.speed:'')+(s.event.delay_ms?' · +'+s.event.delay_ms+' ms':'');
 return 'Event: '+EVENT_KINDS[e]+(typeof v==='boolean'?'':' · '+v)+(e==='speed'&&s.event.delay_ms?' · +'+s.event.delay_ms+' ms':'')}
-const o=s[k],f=oracleKind(o),v=f==='screen'?(o.screen.contains||o.screen.equals):f==='notification'?o.notification.text+(o.notification.present===false?' (must be absent)':''):typeof o[f]==='boolean'?(o[f]?'yes':'no'):o[f];
-return (k==='check'?'Check':'Hold')+' · '+ORACLE_KINDS[f]+': '+v+' · '+(k==='check'?(o.within||10)+' s window':(o.for||10)+' s throughout')+(o.policy==='unknown'?' · observation only':'')}
+const o=s[k],f=oracleKind(o),v=f==='screen'?(o.screen.contains||o.screen.equals):f==='notification'?o.notification.text+(o.notification.present===false?' (must be absent)':''):typeof o[f]==='boolean'?(o[f]?'yes':'no')
+:typeof o[f]==='object'?Object.entries(o[f]).filter(([,x])=>x!==''&&x!==null).map(([x,y])=>x+' '+y).join(', '):o[f];
+return (k==='check'?'Check':'Hold')+' · '+ORACLE_KINDS[f]+': '+v+scopeLine(o.in)+' · '+(k==='check'?(o.within||10)+' s window':(o.for||10)+' s throughout')+(o.policy==='unknown'?' · observation only':'')}
+const scopeLine=w=>!w?'':w.landmark?' · in '+LANDMARKS[w.landmark]:w.heading?' · under "'+w.heading+'"':w.selector?' · in '+w.selector:'';
+const scopeKind=w=>!w?'':w.landmark||(w.heading!==undefined&&w.heading!==''?'heading':w.selector!==undefined&&w.selector!==''?'selector':w.heading!==undefined?'heading':'selector');
 function setPath(target,path,value){const parts=path.split('.');
 while(parts.length>1)target=(target[parts.shift()]??={});
 if(value===null)delete target[parts[0]];else target[parts[0]]=value}
@@ -258,6 +264,8 @@ function pruneStep(step){if(step.until&&!step.until.text)delete step.until;
 if(step.event&&step.event.speed==='')delete step.event.speed;
 if(step.name==='')delete step.name;
 if(step.ask==='')delete step.ask;
+if(step.expect==='')delete step.expect;
+for(const k of ['check','hold']){const o=step[k];if(o&&o[oracleKind(o)]&&typeof o[oracleKind(o)]==='object')for(const [x,y] of Object.entries(o[oracleKind(o)]))if(y===''||y===null)delete o[oracleKind(o)][x]}
 for(const k of ['check','hold']){const o=step[k];if(o&&o.policy==='unknown')o.required=false}
 return step}
 function applyControl(step,el){const value=el.dataset.bool?el.value==='true':el.type==='number'?(el.value===''?null:+el.value):el.value;
@@ -282,7 +290,16 @@ return kinds+`<p class="cell wide muted">${esc({home:'Sends the app to the home 
 function oracleBody(step,kind,i){const o=step[kind],f=oracleKind(o),p=kind+'.';
 const kinds=act(i,'oracle-kind','Fact',Object.entries(ORACLE_KINDS).map(([x,t])=>option(x,t,f)).join(''),'wide');
 let fact;
-if(f==='text'||f==='text_absent')fact=inp(i,p+f,o[f],f==='text'?'Text that must be readable':'Text that must not be there','Now playing');
+if(f==='text'||f==='text_absent'){const w=scopeKind(o.in);
+fact=inp(i,p+f,o[f],f==='text'?'Text that must be readable':'Text that must not be there','Now playing')
++act(i,'scope-kind','Where (web)',option('','Anywhere on the page',w)+Object.entries(LANDMARKS).map(([x,t])=>option(x,'Only in '+t,w)).join('')+option('heading','Under a heading',w)+option('selector','In a CSS selector',w),'narrow')
++(w==='heading'?inp(i,p+'in.heading',o.in.heading,'Heading text','In brief'):w==='selector'?inp(i,p+'in.selector',o.in.selector,'CSS selector','#reviews'):'')}
+else if(f==='title')fact=inp(i,p+'title.contains',o.title.contains,'Contains (optional)','Atomic Habits')+inp(i,p+'title.equals',o.title.equals,'Is exactly (optional)','')+inp(i,p+'title.max_length',o.title.max_length,'At most this many characters (optional)','','narrow','number');
+else if(f==='meta')fact=inp(i,p+'meta.name',o.meta.name,'Name or property','description','narrow')+inp(i,p+'meta.contains',o.meta.contains,'Content contains (optional)','');
+else if(f==='link')fact=inp(i,p+'link.rel',o.link.rel,'rel','canonical','narrow')+inp(i,p+'link.href_contains',o.link.href_contains,'Address contains (optional)','/books/');
+else if(f==='href')fact=inp(i,p+'href.text',o.href.text,'Text of the link','Read the summary')+inp(i,p+'href.contains',o.href.contains,'Its address contains (optional)','/read/');
+else if(f==='jsonld')fact=inp(i,p+'jsonld.type',o.jsonld.type,'@type','Article','narrow')+inp(i,p+'jsonld.field',o.jsonld.field,'Field, dotted (optional)','author.name','narrow')+inp(i,p+'jsonld.equals',o.jsonld.equals,'Equals (optional)','')
++pick(i,p+'jsonld.present','Must be',option('true','Present',String(o.jsonld.present!==false))+option('false','Absent',String(o.jsonld.present!==false)),'narrow',true);
 else if(f==='screen'){const mk=o.screen.equals?'equals':'contains';
 fact=act(i,'match-kind','Match',option('contains','contains',mk)+option('equals','equals',mk),'narrow')+inp(i,p+'screen.'+mk,o.screen[mk],'Activity name on a device, page address on the web','com.example.app/.PlayerActivity');}
 else if(f==='playing')fact=pick(i,p+'playing','MediaSession reports playback',BOOLS(o.playing),'',true);
@@ -296,7 +313,8 @@ return kinds+fact
 +cell('Later steps',`<select data-index="${i}" data-path="${p}required" data-bool="1" ${unknown?'disabled':''}>${option('true','Stop if this fails',String(o.required!==false))+option('false','Keep going',String(o.required!==false))}</select>`,'narrow')
 +(unknown?`<p class="cell wide muted">An unconfirmed expectation is recorded as an observation: severity info, no score deduction, never release-blocking.</p>`:'')}
 function stepBody(step,kind,i){
-if(kind==='goal')return inp(i,'goal',step.goal,'What the AI worker should achieve on the screen','Open the downloads list and start the saved title')+inp(i,'until.text',step.until&&step.until.text,'Stop early when this text appears (optional)','Now playing');
+if(kind==='goal')return inp(i,'goal',step.goal,'What the AI worker should achieve on the screen','Open the downloads list and start the saved title')
++inp(i,'expect',step.expect,'What the page must show once there (optional; the step fails when the AI finds it unmet)','The title names the author')+inp(i,'until.text',step.until&&step.until.text,'Stop early when this text appears (optional)','Now playing');
 if(kind==='manual')return inp(i,'manual',step.manual,'What the operator should do','Sign in as the second account')
 +cell('Value they supply, by name (optional)',`<input maxlength="80" dir="auto" data-index="${i}" data-path="ask" value="${esc(step.ask||'')}" placeholder="one-time code">`,'narrow')
 +inp(i,'timeout',step.timeout,'Seconds they have','','narrow','number')+`<p class="cell wide muted">No screenshots are taken while this step waits. On a device the screen recording stops too, so credentials stay off the evidence. Name the value the operator supplies; never write the value here.</p>`;
@@ -393,7 +411,10 @@ drawLines();drawBlanks();summarise();return}
 if(el.dataset.act==='kind')scenarioSteps[i]=pruneStep({...(step.name?{name:step.name}:{}),...blankStep(el.value)});
 if(el.dataset.act==='event-kind')step.event={[el.value]:EVENT_DEFAULT[el.value]};
 if(el.dataset.act==='oracle-kind'){const kind=stepKind(step),o=step[kind];
-for(const f of Object.keys(ORACLE_KINDS))delete o[f];o[el.value]=clone(ORACLE_DEFAULT[el.value])}
+for(const f of Object.keys(ORACLE_KINDS))delete o[f];o[el.value]=clone(ORACLE_DEFAULT[el.value]);
+// Only text facts read a region of the page.
+if(!['text','text_absent'].includes(el.value))delete o.in}
+if(el.dataset.act==='scope-kind'){const o=step[stepKind(step)];if(!el.value)delete o.in;else o.in=el.value==='heading'?{heading:''}:el.value==='selector'?{selector:''}:{landmark:el.value}}
 if(el.dataset.act==='match-kind'){const o=step[stepKind(step)].screen,kept=o.contains||o.equals;step[stepKind(step)].screen={[el.value]:kept}}
 draw()};
 list.onclick=e=>{const button=e.target.closest('button[data-act]');if(!button)return;
@@ -527,7 +548,7 @@ ${scenarioSection(m)}
 ${select('mode','Execution mode',['journey','explore','audit','benchmark'].map(v=>option(v,{journey:'Goal-driven journey',explore:'Exploratory mission',audit:'Page / pillar audit',benchmark:'Benchmark · compare with competitors'}[v],m.mode)).join(''))}
 <div class="field full" id="competitors-field"><label for="competitors">Competitor start URLs</label><textarea id="competitors" name="competitors" placeholder="https://competitor-one.com&#10;https://competitor-two.com">${esc((m.competitors||[]).join('\n'))}</textarea><small>One URL per line. Benchmark mode answers the same goal here first, then on each competitor.</small></div>
 ${select('provider','AI worker',['codex','claude','auto','none'].map(v=>option(v,{codex:'Codex · ChatGPT subscription',claude:'Claude · Claude Code subscription',auto:'First available worker',none:'No AI · deterministic audit only'}[v],m.provider)).join(''),'Each mission can use its own worker.')}${select('codex_account','Codex account',codexAccountOptions(m.codex_account||'',true,site.codex_account||'default'),'Inherits the workspace default unless this mission needs another local Codex login.')}${select('model','AI model',modelOptions(m.model||''),'Dynamic reads a page on a small model and saves the strong one for the evidence review. Any other choice runs every call on that model.')}${select('model_max','Highest model allowed',maxModelOptions(m.model_max||''),'Dynamic never goes above this model. Reviews use Opus/Sol unless capped lower. Prices are estimates at standard API prices; runs use your subscription.')}<div class="field model-custom"><label for="model_custom">Custom model id</label><input id="model_custom" name="model_custom" value="${esc(['codex','claude'].flatMap(p=>aiModels(p).map(o=>o.value)).includes(m.model||'')?'':m.model===DYNAMIC?'':m.model||'')}" autocomplete="off"><small>Any model id the selected CLI accepts.</small></div>${select('effort','Reasoning effort',['low','medium','high','xhigh'].map(v=>option(v,v,m.effort||'low')).join(''),'Higher effort is slower and uses more subscription quota.')}${field('ai_budget','Maximum AI calls',m.ai_budget,'number')}
-${select('browser','Browser',['chromium','firefox','webkit'].map(v=>option(v,v,m.browser)).join(''))}${select('viewport','Viewport',['desktop','mobile','tablet'].map(v=>option(v,v,m.viewport)).join(''))}
+${select('browser','Browser',['chromium','firefox','webkit'].map(v=>option(v,v,m.browser)).join(''))}${select('viewport','Viewport',[...new Set(['desktop','mobile','tablet','360x800',m.viewport||'desktop'])].map(v=>option(v,{desktop:'desktop · 1440×900',mobile:'mobile · 390×844',tablet:'tablet · 820×1180'}[v]||v.replace('x','×'),m.viewport)).join(''),'Any other WIDTHxHEIGHT can be set in the mission YAML.')}${select('color_scheme','Colour scheme',['','light','dark','no-preference'].map(v=>option(v,{'':'Browser default','light':'Light','dark':'Dark','no-preference':'No preference'}[v],m.color_scheme||'')).join(''),'What the page reads from prefers-color-scheme.')}
 ${select('network','Network profile',state.networks.map(v=>option(v.id,v.name,m.network)).join(''),'Browser throttling requires Chromium; an Android run shapes latency and bandwidth on the emulator\u2019s mobile radio. These are synthetic conditions.')}${field('max_steps','Maximum actions',m.max_steps,'number')}${field('max_seconds','Time limit in seconds',m.max_seconds,'number')}
 <div class="field full"><label>Evaluation pillars</label><div class="checks">${Object.entries(label).map(([k,v])=>`<label><input type="checkbox" name="pillars" value="${k}" ${(m.pillars||[]).includes(k)?'checked':''}>${v}</label>`).join('')}</div></div></div></details>
 <details class="section" ${extras?'open':''}><summary><strong>Sign-in, proxy, replay and other settings</strong></summary><div class="formgrid">${select('persona_id','Test persona',option('','Unauthenticated visitor',m.persona_id)+state.personas.map(v=>option(v.id,v.name,m.persona_id)).join(''))}${field('login_identifier','Sign-in identifier',m.login_identifier||'','text','Phone, email or username the assistant types into the login form. Leave empty for a read-only run.')}${field('login_password','Sign-in password','','password','Stored locally and filled by the engine; the assistant never sees it. Leave blank to keep the saved password. Setting an identifier also lets this website send its own POST requests on the allowed domains.')}
@@ -757,7 +778,7 @@ const savedState=$('#start-snapshot'),savedRadio=mf.querySelector('[name=start_s
 if(savedState){savedState.hidden=!native;
 if(!native&&savedRadio?.checked){mf.querySelector('[name=start_state][value=fresh]').checked=true;$('#snapshot-field').hidden=true}
 const note=$('#snapshot-note');if(note&&!native)note.textContent='A website mission loads a saved session through a persona instead.'}
-for(const name of ['browser','viewport','competitors','persona_id','login_identifier','login_password']){const input=mf.querySelector(`[name="${name}"]`);if(input)input.disabled=native}
+for(const name of ['browser','viewport','color_scheme','competitors','persona_id','login_identifier','login_password']){const input=mf.querySelector(`[name="${name}"]`);if(input)input.disabled=native}
 const seo=mf.querySelector('[name=pillars][value=seo_aeo]');if(seo){seo.disabled=native;if(native)seo.checked=false}
 // The emulator console shapes latency and bandwidth on the mobile radio; nothing else was measured there.
 const net=mf.querySelector('[name=network]');if(net){net.querySelectorAll('option').forEach(o=>{const p=state.networks.find(v=>v.id===o.value)||{};

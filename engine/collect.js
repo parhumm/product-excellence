@@ -8,6 +8,16 @@
   const interactions=new Map();watch('event',e=>{if(e.interactionId){interactions.set(e.interactionId,Math.max(interactions.get(e.interactionId)||0,e.duration));window.__pex.inp=Math.max(...interactions.values())}},{durationThreshold:16});
   watch('longtask',()=>window.__pex.long_tasks++);
   addEventListener('error',e=>{if(window.__pex.errors.length<100)window.__pex.errors.push(String(e.message))});
+  // Runs block service workers, and Playwright's blocked register() resolves to nothing, so a site reading
+  // registration.waiting throws an error it never has in a real browser. An inert registration keeps that
+  // code on its normal path while no worker is installed; the count says how often the site asked.
+  window.__pex.service_workers_blocked=0;
+  const workers=navigator.serviceWorker;
+  if(workers)try{
+    const inert=scope=>Object.assign(new EventTarget(),{scope:String(scope||location.origin+'/'),installing:null,waiting:null,active:null,navigationPreload:null,
+        onupdatefound:null,updateViaCache:'imports',update:()=>Promise.resolve(),unregister:()=>Promise.resolve(true)});
+    workers.register=function(url,options){window.__pex.service_workers_blocked++;return Promise.resolve(inert(options&&options.scope))};
+  }catch{}
   addEventListener('pex:player',e=>{const d=e.detail;if(d&&typeof d==='object'){window.__pex.player_events.push({at:performance.now(),type:String(d.type||'custom'),bitrate_kbps:Number.isFinite(d.bitrate_kbps)?d.bitrate_kbps:null,resolution:String(d.resolution||''),error:String(d.error||'')});if(window.__pex.player_events.length>500)window.__pex.player_events.shift()}});
   const seen=new WeakMap();const players=[];
   const closeWait=(s,t)=>{if(s.waiting_at!==null){s.stall_ms+=Math.max(0,t-s.waiting_at);s.waiting_at=null}};

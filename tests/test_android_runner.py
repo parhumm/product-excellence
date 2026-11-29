@@ -461,3 +461,22 @@ async def test_a_web_view_stuck_on_an_old_scroll_is_asked_to_describe_itself_aga
     _,root,_=await device._hierarchy()
     assert any(args[:2]==('input','swipe') for args in calls)
     assert [node.get('bounds') for node in root.iter('node')][-1]=='[78,768][1002,897]'
+
+
+@pytest.mark.asyncio
+async def test_an_android_goal_stopped_by_its_text_still_has_its_expectation_judged(monkeypatch,tmp_path):
+    from engine import ai
+    run=native_run(tmp_path);run['mission'].update(provider='codex',ai_budget=3,max_steps=3);run['provider']='codex'
+    prompts=[]
+    async def call(provider,prompt,schema,image=None,**_):
+        prompts.append(prompt)
+        assert 'expectation_met' in schema['required']
+        return {'type':'finish','target':'','value':'','options':[],'outcome':'success','expectation_met':False,'reason':'No song title on the player'},ai.usage_record(provider,'','','low')
+    monkeypatch.setattr(ai,'call',call)
+    screen={'id':'step-001','text':'Now playing','controls':[]}
+    outcome,reason,_,_=await runner_module.Runner()._ai_goal(run,None,tmp_path,screen,'Open the player',asyncio.get_running_loop().time()+60,until='Now playing',expect='A song title is shown')
+    # The text was there at once, but reaching the screen is not meeting the expectation.
+    assert outcome=='unmet' and reason.startswith('Expectation not met') and 'A song title is shown' in prompts[0]
+    # Without an expectation the same screen still stops the goal without asking the worker.
+    outcome,_,_,_=await runner_module.Runner()._ai_goal(run,None,tmp_path,screen,'Open the player',asyncio.get_running_loop().time()+60,until='Now playing')
+    assert outcome=='success' and len(prompts)==1

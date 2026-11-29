@@ -82,7 +82,10 @@ def gate(run):
     open_findings=actionable(run)
     if any(f['severity'] in ('P0','P1') and f.get('verifier_status')=='CONFIRMED' and f.get('reproduced') for f in open_findings):return 'block'
     incomplete=any(v['status']!='evaluated' for v in run.get('coverage',{}).values())
-    return 'warn' if open_findings or incomplete or run.get('status')!='completed' or run.get('evaluation_error') or run.get('policy_blocked_requests') else 'pass'
+    # An informational observation is kept and reported, but it is not release work. A scenario step's
+    # contradicted, still unagreed expectation is: someone has to decide what the product should do.
+    work=[f for f in open_findings if f.get('severity')!='info' or f.get('scenario_step')]
+    return 'warn' if work or incomplete or run.get('status')!='completed' or run.get('evaluation_error') or run.get('policy_blocked_requests') else 'pass'
 
 def scores(run):
     """0-100 per selected pillar, with the deductions that produced each number."""
@@ -147,7 +150,7 @@ def executive_summary(run):
     facts.append('Open findings: '+', '.join(str(v)+' '+k for k,v in counts.items())+'.' if counts else 'No open findings were recorded.')
     if gaps:facts.append('Not evaluated: '+', '.join(gaps)+'.')
     if run.get('evaluation_error'):facts.append('AI evaluation incomplete: '+str(run['evaluation_error']))
-    if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' mutating requests were blocked by the read-only policy.')
+    if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.')
     steps=[str(s).strip() for s in (narrative.get('next_steps') or []) if str(s).strip()][:5]
     if not steps:
         if any(f.get('verifier_status') in ('UNCONFIRMED','PROBABLE') for f in open_findings):steps.append('Replay this run to confirm the findings a critic has not confirmed.')

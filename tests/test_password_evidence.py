@@ -256,7 +256,8 @@ def web_pause_journey(tmp_path, monkeypatch, planned, controls, release, mission
 
     async def ai_call(provider, prompt, schema, *args, **kwargs):
         prompts.append(prompt)
-        if 'Choose ONE legitimate next browser action' in prompt:
+        # A goal's closing judgment takes the next planned answer too, when the test supplied one.
+        if 'Choose ONE legitimate next browser action' in prompt or (planned and 'No further actions are permitted' in prompt):
             return planned.pop(0), runtime.ai.usage_record(provider, '', '', 'low')
         return ({'findings': [], 'executive_summary': {'headline': 'Reviewed', 'summary': 'All of it.',
                  'next_steps': ['Continue the run.']}}, runtime.ai.usage_record(provider, '', '', 'low'))

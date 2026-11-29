@@ -58,8 +58,8 @@ Write it to the scratchpad as JSON, then pass it with `--narrative`.
 ## What the script writes without you
 
 Release gate, per-pillar scores with the deductions that produced them, a pillar
-that was not evaluated marked "not scored", open findings by severity, blocked
-mutating requests, duration, browser, viewport, network, locale, provider, model,
+that was not evaluated marked "not scored", open findings by severity,
+requests blocked by browser policy, duration, browser, viewport, network, locale, provider, model,
 step and AI-call counts, the page address under each screen, and the three
 standard "what this does not prove" lines.
 

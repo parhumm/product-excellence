@@ -4,9 +4,9 @@ Everything here is measurement: no AI, no storage and no release policy. The cal
 supplies the adapter, a goal callback, an operator pause callback and one absolute
 monotonic deadline that the whole run shares.
 """
-import asyncio, time
+import asyncio, difflib, time
 from . import store
-from .contracts import EVENTS, one_operation
+from .contracts import EVENTS, ORACLES, WEB_ORACLES, one_operation
 from .policy import allowed_url
 
 # A hold aims for a sample every two seconds. Hierarchy dumps are slow on a busy device,
@@ -20,7 +20,7 @@ class ScenarioError(Exception):
     """The step could not be carried out. That is an execution failure, not an app defect."""
 
 def oracle_kind(oracle):
-    for key in ('text','text_absent','screen','playing','notification','no_crash'):
+    for key in ORACLES:
         if oracle.get(key) not in (None,''):return key
     raise ScenarioError('This check states no fact to establish')
 
@@ -35,6 +35,13 @@ def step_kind(step):
     raise ScenarioError('This step does nothing')
 
 def quote(value):return '"'+str(value)[:60]+'"'
+
+def place(scope):
+    """Where a scoped text fact is read, in the reader's words."""
+    if not scope:return ''
+    if scope.get('landmark'):return ' in the page <'+scope['landmark']+'>'
+    if scope.get('heading'):return ' under the heading '+quote(scope['heading'])
+    return ' in '+quote(scope['selector'])
 
 def required_of(oracle):
     """Whether dependent steps wait on this one. Confirmed expectations are required unless the author said otherwise."""
@@ -65,8 +72,24 @@ def requested(step):
         if name=='deep_link':return 'Open the link '+event['deep_link']
         return 'Open the notification saying '+quote(event['open_notification'])
     oracle=step[kind];name=oracle_kind(oracle)
-    fact={'text':lambda:'the screen shows '+quote(oracle['text']),
-          'text_absent':lambda:quote(oracle['text_absent'])+' is not on the screen',
+    def title():
+        t=oracle['title'];parts=[]
+        if t.get('equals'):parts.append('is '+quote(t['equals']))
+        if t.get('contains'):parts.append('contains '+quote(t['contains']))
+        if t.get('max_length'):parts.append(f"is at most {t['max_length']} characters")
+        return 'the page title '+' and '.join(parts)
+    def jsonld():
+        j=oracle['jsonld'];item='a JSON-LD '+j['type']
+        if not j.get('field'):return item+(' is on the page' if j.get('present',True) else ' is not on the page')
+        if j.get('equals'):return f"{item} has {j['field']} = {quote(j['equals'])}"
+        return f"{item} {'has' if j.get('present',True) else 'has no'} {j['field']}"
+    scope=place(oracle.get('in'))
+    fact={'text':lambda:'the screen shows '+quote(oracle['text'])+scope,
+          'text_absent':lambda:quote(oracle['text_absent'])+' is not on the screen'+scope,
+          'title':title,'jsonld':jsonld,
+          'meta':lambda:f"<meta {quote(oracle['meta']['name'])}> "+('contains '+quote(oracle['meta']['contains']) if oracle['meta'].get('contains') else 'is present'),
+          'link':lambda:f"<link rel={quote(oracle['link']['rel'])}> "+('points to an address containing '+quote(oracle['link']['href_contains']) if oracle['link'].get('href_contains') else 'is present'),
+          'href':lambda:'the link '+quote(oracle['href']['text'])+(' points to an address containing '+quote(oracle['href']['contains']) if oracle['href'].get('contains') else ' is on the page'),
           'screen':lambda:'the screen '+('is '+quote(oracle['screen']['equals']) if oracle['screen'].get('equals') else 'contains '+quote(oracle['screen']['contains'])),
           'playing':lambda:'playback is reported as '+('running' if oracle['playing'] else 'stopped'),
           'notification':lambda:'a notification saying '+quote(oracle['notification']['text'])+(' is posted' if oracle['notification'].get('present',True) else ' is gone'),
@@ -105,6 +128,60 @@ async def posted(device,oracle):
             'matches':[n['key'] for n in mine]}
     return (bool(mine) if expected else not mine),detail
 
+def missing(wanted,haystack,scope):
+    """Why a text was not found, with the nearest stretch of text when there is one."""
+    line=f'«{wanted[:200]}» not found in {len(haystack)} characters of '+('text'+place(scope) if scope else 'page text')
+    # A short screen is shown whole; on a long one its top says nothing, so the nearest stretch is shown.
+    if len(haystack.strip())<=300:return line+(f': «{" ".join(haystack.split())}»' if haystack.strip() else '')
+    match=difflib.SequenceMatcher(None,haystack,wanted,autojunk=False).find_longest_match(0,len(haystack),0,len(wanted))
+    if match.size>=max(3,len(wanted)//3):
+        start=max(0,match.a-match.b);line+=f'; closest: «{haystack[start:start+len(wanted)+20].strip()}»'
+    return line
+
+def found(wanted,haystack):
+    at=haystack.find(wanted)
+    return f'«{wanted[:200]}» found: «{haystack[max(0,at-60):at+len(wanted)+60].strip()}»'
+
+def lookup(item,path):
+    """Every value at a dotted path in one JSON-LD item; a list on the way is searched through."""
+    values=[item]
+    for key in path.split('.'):
+        values=[v for value in values for v in (value if isinstance(value,list) else [value])]
+        values=[v[key] for v in values if isinstance(v,dict) and key in v]
+    return [v for value in values for v in (value if isinstance(value,list) else [value]) if v not in (None,'')]
+
+def page_fact(kind,want,head):
+    """Judge one head, link or structured-data fact the page measured."""
+    if kind=='title':
+        title=head.get('title','');observed=f'Title «{title}» ({len(title)} characters)'
+        hit=(not want.get('equals') or title==want['equals']) and (not want.get('contains') or want['contains'] in title) and (not want.get('max_length') or len(title)<=want['max_length'])
+        return hit,observed
+    if kind=='meta':
+        name=want['name'].lower();tags=[t for t in head.get('meta',[]) if name in ((t.get('name') or '').lower(),(t.get('property') or '').lower())]
+        if not tags:return False,f'No <meta> named {want["name"]}'
+        content=' | '.join(t.get('content') or '' for t in tags);observed=f'{want["name"]}: «{content[:400]}»'
+        return (not want.get('contains') or any(want['contains'] in (t.get('content') or '') for t in tags)),observed
+    if kind=='link':
+        rel=want['rel'].lower();links=[l for l in head.get('link',[]) if rel in (l.get('rel') or '').lower().split()]
+        if not links:return False,f'No <link rel="{want["rel"]}">'
+        observed=f'rel={want["rel"]}: '+' | '.join(l.get('href') or '' for l in links)[:400]
+        return (not want.get('href_contains') or any(want['href_contains'] in (l.get('href') or '') for l in links)),observed
+    if kind=='href':
+        anchors=head.get('anchors',[])
+        if not anchors:return False,f'No link saying «{want["text"]}»'
+        observed=' | '.join(f'«{a["text"][:80]}» → {a["href"]}' for a in anchors)[:400]
+        return (not want.get('contains') or any(want['contains'] in a['href'] for a in anchors)),observed
+    items=[i for i in head.get('jsonld',[]) if want['type'] in (i.get('@type') if isinstance(i.get('@type'),list) else [i.get('@type')])]
+    if not items:
+        if head.get('jsonld_errors'):return None,f"{head['jsonld_errors']} JSON-LD block(s) could not be parsed, so a missing {want['type']} is not established"
+        types=sorted({str(t) for i in head.get('jsonld',[]) for t in (i.get('@type') if isinstance(i.get('@type'),list) else [i.get('@type')]) if t})
+        return (not want.get('present',True) and not want.get('field')),f"No JSON-LD {want['type']}"+(f" (found: {', '.join(types)[:200]})" if types else '')
+    if not want.get('field'):return want.get('present',True),f"{len(items)} JSON-LD {want['type']} item(s)"
+    values=[v for i in items for v in lookup(i,want['field'])]
+    observed=f"{want['type']}.{want['field']} = "+(' | '.join(str(v)[:200] for v in values) if values else 'absent')
+    if want.get('equals'):return any(str(v)==want['equals'] for v in values),observed
+    return bool(values)==want.get('present',True),observed
+
 async def read(device,oracle,cursor,memo):
     """One sample of the requested fact: True, False, or None when the evidence does not say."""
     kind=oracle_kind(oracle)
@@ -115,13 +192,20 @@ async def read(device,oracle,cursor,memo):
         return True,{'observed':'No attributable fatal exception or ANR'}
     if kind=='playing':return await playback(device,oracle,memo)
     if kind=='notification':return await posted(device,oracle)
-    screen=await device.sample()
+    if kind in WEB_ORACLES:
+        if not hasattr(device,'head'):return None,{'observed':'This fact is read from a web page'}
+        try:head=await device.head(oracle['href']['text'] if kind=='href' else '')
+        except Exception as error:return None,{'observed':'Page facts unavailable: '+str(error)[:200]}
+        hit,observed=page_fact(kind,oracle[kind],head)
+        return hit,{'activity':head.get('url',''),'observed':observed}
+    scope=oracle.get('in')
+    screen=await device.sample(scope) if scope else await device.sample()
     detail={'activity':screen.get('activity','')}
     if screen.get('error'):return None,{**detail,'observed':screen['error']}
     if kind=='screen':
-        want=oracle['screen'];found=screen['activity']
-        hit=(found==want['equals']) if want.get('equals') else (want['contains'] in found)
-        return hit,{**detail,'observed':found}
+        want=oracle['screen'];address=screen['activity']
+        hit=(address==want['equals']) if want.get('equals') else (want['contains'] in address)
+        return hit,{**detail,'observed':address}
     # Text lives in the app's own hierarchy. Another app in front means no evidence either way.
     if screen.get('package')!=device.app['package']:
         return None,{**detail,'observed':'Another app was in front: '+(screen.get('activity') or 'unknown')}
@@ -129,11 +213,14 @@ async def read(device,oracle,cursor,memo):
     haystack=screen['text']+'\n'+screen.get('labels','')
     wanted=oracle['text'] if kind=='text' else oracle['text_absent']
     present=wanted in haystack
-    return (present if kind=='text' else not present),{**detail,'observed':screen['text'][:1500]}
+    observed=(found(wanted,haystack) if present else missing(wanted,haystack,scope))
+    return (present if kind=='text' else not present),{**detail,'observed':observed}
 
 def outcome(results,count):
     """The mission verdict a finished scenario earns, and the sentence that explains it."""
-    blocking=[s for s in results if s['status'] in ('skipped','error') or (s['required'] and s['status'] in ('failed','unavailable'))]
+    # A goal that failed, or found the page short of its expectation, is never a successful scenario.
+    blocking=[s for s in results if s['status'] in ('skipped','error') or (s['required'] and s['status'] in ('failed','unavailable'))
+              or (s['kind']=='goal' and s['status']=='failed')]
     if blocking:return 'blocked',f"Step {blocking[0]['number']}: {blocking[0]['reason']}"
     return 'success',f'All {count} scenario steps finished and every required check passed'
 
@@ -141,6 +228,8 @@ class Scenario:
     def __init__(self,steps,device,*,notify,goal,deadline,pause=None):
         self.steps=steps;self.device=device;self.notify=notify;self.goal=goal;self.deadline=deadline;self.pause=pause
         self.results=[];self.cursor=device.log_cursor();self.stopped=''
+        # Whether a step since the last goal may have changed the page, so the next goal must look again.
+        self.stale=False
 
     def remaining(self):return self.deadline-time.monotonic()
 
@@ -154,7 +243,7 @@ class Scenario:
         for index,step in enumerate(self.steps):
             kind=step_kind(step);oracle=step.get(kind) if kind in ('check','hold') else None
             result={'index':index,'number':index+1,'name':step.get('name',''),'kind':kind,'requested':requested(step),
-                    'oracle':oracle_kind(oracle) if oracle else '','policy':(oracle or {}).get('policy','confirmed'),
+                    'oracle':oracle_kind(oracle) if oracle else 'expect' if step.get('expect') else '','policy':(oracle or {}).get('policy','confirmed'),
                     'severity':(oracle or {}).get('severity','P2'),'required':required_of(oracle),
                     'status':'pending','reason':'','samples':[],'evidence':[],'started_at':'','finished_at':'','elapsed_s':0}
             self.results.append(result)
@@ -167,22 +256,32 @@ class Scenario:
             except asyncio.CancelledError:
                 result.update(status='skipped',reason='The run was stopped');raise
             except Exception as error:
-                result.update(status='error',reason=str(error)[:500]);self.stopped='An earlier step could not be carried out'
+                result.update(status='error',reason=str(error)[:500]);self.stopped=self.cause(result,'could not be carried out')
             result.update(finished_at=store.now(),elapsed_s=round(time.monotonic()-began,1))
+            if kind!='goal':self.stale=True
             if result['status'] in ('failed','unavailable') and result['required']:
-                self.stopped='A required step '+('failed' if result['status']=='failed' else 'could not be established')
+                self.stopped=self.cause(result,'is required and '+('failed' if result['status']=='failed' else 'could not be established'))
             await self.notify(f"Step {index+1} · {result['status']} · {result['reason']}",
                               'warning' if result['status'] in ('failed','error','unavailable') else 'info')
         return self.results
+
+    def cause(self,result,what):
+        """Why later steps are skipped, naming the step that stopped them."""
+        return f"Step {result['number']}"+(f" «{result['name'][:80]}»" if result['name'] else '')+' '+what
 
     async def dispatch(self,step,kind,result):
         if kind=='goal':
             # A crash inside a goal must still be visible to a later no_crash check.
             self.cursor=self.device.log_cursor()
-            outcome,reason,evidence=await self.goal(step['goal'],(step.get('until') or {}).get('text',''))
+            # After an event, an operator step or a check the page may have moved, so the goal looks again first.
+            outcome,reason,evidence=await self.goal(step['goal'],(step.get('until') or {}).get('text',''),
+                                                     refresh=self.stale,expect=step.get('expect',''))
+            self.stale=False
             result['evidence']=evidence;result['reason']=reason
+            if step.get('expect'):result.update(expect=step['expect'],expectation='met' if outcome=='success' else 'unmet' if outcome=='unmet' else '')
             result['status']='passed' if outcome=='success' else 'failed'
-            if outcome!='success':self.stopped='An earlier goal did not reach its outcome'
+            # A page short of its expectation was still reached, so the steps after it still run.
+            if outcome not in ('success','unmet'):self.stopped=self.cause(result,'did not reach its outcome')
             return
         if kind=='manual':
             if not self.pause:raise ScenarioError('Operator continuation is not configured on this console')

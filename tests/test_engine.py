@@ -248,3 +248,15 @@ def test_benchmark_mission_needs_competitor_urls():
  assert Mission(**base,competitors=['https://example.org']).competitors==['https://example.org']
  with pytest.raises(ValueError):Mission(**base)
  with pytest.raises(ValueError):Mission(**base,competitors=['example.org'])
+
+def test_an_info_observation_does_not_warn_but_an_unmet_expectation_does():
+ from engine.outcomes import gate
+ base={'mission':{'pillars':['functionality']},'status':'completed','coverage':{'functionality':{'status':'evaluated'}}}
+ info={'severity':'info','verifier_status':'CONFIRMED','status':'open','pillar':'functionality'}
+ assert gate({**base,'findings':[info]})=='pass'
+ assert gate({**base,'findings':[{**info,'scenario_step':2}]})=='warn'
+
+def test_a_different_colour_scheme_makes_runs_incomparable():
+ a={'id':'a','mission':{'browser':'chromium','goal':'g','color_scheme':'dark'},'findings':[],'observations':[]}
+ b={'id':'b','mission':{'browser':'chromium','goal':'g'},'findings':[],'observations':[]}
+ assert compare_runs(a,b)['mismatches']==['color_scheme'] and compare_runs(a,{**a,'id':'c'})['compatible']

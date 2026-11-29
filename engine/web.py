@@ -10,6 +10,58 @@ from .scenario import ScenarioError
 # This shapes the browser, not the link: it is configuration evidence, not throughput.
 SPEEDS={'gsm':(0.014,0.014,650),'edge':(0.24,0.2,420),'umts':(0.384,0.128,200),'lte':(50,10,20),'full':(0,0,0)}
 
+# The text of one region: every landmark or selector match, or a heading's section up to the next
+# heading of the same or a higher level. A region the page lacks says so instead of reading as empty.
+REGION=r"""(scope)=>{
+  const LANDMARK={main:'main,[role=main]',header:'header,[role=banner]',footer:'footer,[role=contentinfo]',nav:'nav,[role=navigation]',aside:'aside,[role=complementary]'};
+  if(!document.body)return {error:'The page has no body yet'};
+  // Rendered, or display:contents (no box of its own) in a rendered parent; o adds the element's own CSS visibility,
+  // which can override a hidden parent's. Its innerText is still the rendered text of its children.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&(!o||getComputedStyle(e).visibility==='visible')&&!!e.parentElement&&shown(e.parentElement);
+  // Whitespace between blocks would otherwise leave blank and space-padded lines.
+  const lines=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).join('\n').slice(0,14000);
+  if(scope.landmark||scope.selector){
+    let found;
+    try{found=[...document.querySelectorAll(scope.landmark?LANDMARK[scope.landmark]:scope.selector)]}
+    catch(e){return {error:'Not a valid CSS selector: '+scope.selector}}
+    found=found.filter(e=>!found.some(o=>o!==e&&o.contains(e)));
+    if(!found.length)return {error:scope.landmark?'No <'+scope.landmark+'> region on this page':'Nothing on this page matches '+scope.selector};
+    // innerText of a region that is not rendered is its raw source text, so it reads as nothing.
+    return {text:lines(found.map(e=>shown(e)?e.innerText:'').join('\n'))};
+  }
+  const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(scope.heading);
+  const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')];
+  const level=h=>+(h.getAttribute('aria-level')||(/^H[1-6]$/.test(h.tagName)?h.tagName[1]:2));
+  const heading=headings.find(h=>clean(h.innerText)===want)||headings.find(h=>clean(h.innerText).includes(want));
+  if(!heading)return {error:'No heading on this page says '+want};
+  const end=headings.slice(headings.indexOf(heading)+1).find(h=>level(h)<=level(heading));
+  const range=document.createRange();range.setStartAfter(heading);
+  if(end)range.setEndBefore(end);else range.setEndAfter(document.body.lastChild||document.body);
+  const block=e=>{while(e&&e!==document.body&&/^(inline|contents)/.test(getComputedStyle(e).display))e=e.parentElement;return e};
+  const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{
+    const p=n.parentElement;
+    if(!p||p.closest('script,style,noscript,template')||!range.intersectsNode(n))return NodeFilter.FILTER_REJECT;
+    return !shown(p,VIS)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
+  let text='',last=null;
+  for(let n=walker.nextNode();n&&text.length<14000;n=walker.nextNode()){
+    const b=block(n.parentElement);if(last&&b!==last)text+='\n';last=b;text+=n.nodeValue.replace(/\s+/g,' ');
+  }
+  return {text:lines(text)};
+}"""
+HEAD=r"""(linkText)=>{
+  // Rendered, or display:contents (no box of its own) in a rendered parent; o adds the element's own CSS visibility,
+  // which can override a hidden parent's. Its innerText is still the rendered text of its children.
+  const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&(!o||getComputedStyle(e).visibility==='visible')&&!!e.parentElement&&shown(e.parentElement);
+  const meta=[...document.querySelectorAll('meta')].map(e=>({name:e.getAttribute('name')||e.getAttribute('http-equiv')||'',property:e.getAttribute('property')||'',content:e.getAttribute('content')||''})).filter(t=>t.name||t.property);
+  const link=[...document.querySelectorAll('link[rel]')].map(e=>({rel:e.getAttribute('rel'),href:e.href}));
+  const jsonld=[];let errors=0;
+  const flat=v=>{if(Array.isArray(v))v.forEach(flat);else if(v&&typeof v==='object'){if(v['@type'])jsonld.push(v);if(v['@graph'])flat(v['@graph'])}};
+  for(const s of document.querySelectorAll('script[type="application/ld+json"]')){try{flat(JSON.parse(s.textContent))}catch(e){errors++}}
+  const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(linkText);
+  const anchors=want?[...document.querySelectorAll('a[href]')].filter(a=>shown(a,VIS)).map(a=>({text:clean(a.innerText||a.getAttribute('aria-label')),href:a.href})).filter(a=>a.text.includes(want)).sort((a,b)=>(b.text===want)-(a.text===want)).slice(0,10):[];
+  return {url:location.href,title:document.title,meta,link,jsonld,jsonld_errors:errors,anchors};
+}"""
+
 class Browser:
     def __init__(self,page,context,cdp,profile,run,mission,hide,supplied,tabs,relay=None,faults=None):
         self.page=page;self.context=context;self.cdp=cdp;self.profile=profile
@@ -19,13 +71,23 @@ class Browser:
         # A page belongs to no package; the text oracle's "another app in front" guard never fires.
         self.app={'package':''}
 
-    async def sample(self):
-        """One cheap read of what is in front: the page address and its readable text. Never raises."""
+    async def sample(self,scope=None):
+        """One cheap read of what is in front: the page address and its readable text, or the text
+        of one region of it. Never raises."""
         found={'at':store.now(),'activity':self.page.url,'package':'','labels':''}
-        try:found['text']=self.hide(await self.page.evaluate('()=>document.body?document.body.innerText.slice(0,14000):""'))
+        try:
+            if not scope:found['text']=self.hide(await self.page.evaluate('()=>document.body?document.body.innerText.slice(0,14000):""'))
+            else:
+                region=await self.page.evaluate(REGION,scope)
+                if 'text' in region:found['text']=self.hide(region['text'])
+                else:found['error']=region['error']
         except Exception as error:found['error']='Page text unavailable: '+str(error)[:200]
         found['activity']=self.page.url
         return found
+
+    async def head(self,link_text=''):
+        """The page's title, meta and link tags, parsed JSON-LD and, when asked, the links that say link_text."""
+        return self.hide(await self.page.evaluate(HEAD,link_text))
 
     def log_cursor(self):
         """Where the collected console stands now, so a later check only sees what followed it."""

@@ -427,7 +427,7 @@ def build(record, narrative, folder, run_id, used=None, written_at=''):
   <div class="intro"><span class="label">App scores</span><h2 id="scores">How the app scored the run</h2>
   <p class="muted">Overall {esc(total)}. Each pillar starts at 100 and loses points for its open findings; a finding a
   critic has not confirmed costs half. A pillar that was not evaluated reads "not scored", which is not zero.
-  Open findings: {esc(fact["open"])}. {fact["blocked"]} mutating requests were blocked by the read-only policy.</p></div>
+  Open findings: {esc(fact["open"])}. {fact["blocked"]} requests were blocked by the browser policy.</p></div>
   <div class="tablewrap"><table><thead><tr><th>Pillar</th><th>Score</th><th>What cost points</th></tr></thead>
   <tbody>{rows}</tbody></table></div>
 </section>

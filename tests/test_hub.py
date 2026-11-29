@@ -310,3 +310,21 @@ async def test_a_workspace_on_this_machine_keeps_its_runs_while_another_is_share
     assert not hub.pending()
     assert c.get('/hub/records/run',auth=(p['username'],PASSWORD)).json()==[]
     monkeypatch.setattr(hub,'_client',None)
+
+@pytest.mark.asyncio
+async def test_a_shared_run_takes_operator_answers_on_the_console_running_it(monkeypatch):
+    """Only a run executing on another machine is refused; this console's own shared run is answered here."""
+    import app as console
+    from fastapi import HTTPException
+    from engine.contracts import ContinueStepRequest
+    r={'id':'r','status':'running','origin':'here'};released=[]
+    async def io(*a):return r
+    class Worker:
+        async def continue_step(self,*a):released.append(a);return {'ok':True}
+    monkeypatch.setattr(hub,'io',io);monkeypatch.setattr(store,'remote',lambda kind,value:True)
+    monkeypatch.setattr(hub,'origin',lambda:'here');monkeypatch.setattr(console,'runner',Worker())
+    req=ContinueStepRequest(step=1,token='a'*32,value='pex-2')
+    assert (await console.continue_step('r',req))['ok'] and released
+    r['origin']='elsewhere'
+    with pytest.raises(HTTPException) as e:await console.continue_step('r',req)
+    assert e.value.status_code==409 and 'machine running it' in e.value.detail

@@ -46,3 +46,64 @@ async def test_a_div_built_widget_is_actionable_and_carries_its_sibling_label():
     assert named['Home']['href'] == 'https://example.com/'
     field = next(c for c in controls if c['tag'] == 'input')
     assert field['filled'] is True and '0912' not in str(field), 'the flag travels, the value never does'
+
+
+# A page as a site ships one: a head worth checking, structured data in a graph, a broken block,
+# sections under headings, landmarks, hidden text, and a service worker it registers on load.
+SITE = """<!doctype html><html><head><meta charset="utf-8"><title>Atomic Habits — Shop</title>
+<meta name="description" content="Tiny changes"><meta property="og:type" content="book">
+<link rel="canonical" href="https://example.test/book/atomic">
+<script type="application/ld+json">{"@graph":[{"@type":"Book","name":"Atomic Habits","author":{"@type":"Person","name":"James Clear"}}]}</script>
+<script type="application/ld+json">{broken</script>
+<script type="application/ld+json">{"@graph":{"@type":"Offer","price":"9"}}</script></head>
+<body><header>Shop header</header><main><h2>Details</h2><p>Hardcover, <b>320</b> pages<span style="display:contents">, signed</span><span style="display:contents;visibility:hidden"> by hand</span></p><p hidden>secret draft</p><p style="visibility:hidden">invisible draft<span style="display:contents;visibility:visible">shown anyway</span></p>
+<h3>Format</h3><p>Paperback too</p><h2>Reviews</h2><p>Five stars</p></main><aside>Related: Deep Work</aside><section id="plan" style="display:contents"><p>Paid plan</p><p hidden>Free plan</p></section><footer hidden>Hidden footer</footer>
+<a href="/buy/hidden" hidden>Buy now</a><a href="/buy/atomic">Buy now</a><a href="/buy/contents" style="display:contents">Buy now<span hidden> later</span></a><span style="display:contents"><a href="/buy/gift">Buy now as a gift</a></span><a href="/buy/other">Buy now for a friend</a>
+<script>navigator.serviceWorker.register('/sw.js').then(reg=>{document.body.dataset.sw=String(reg.waiting===null)})</script></body></html>"""
+
+
+@pytest.mark.asyncio
+async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser():
+    playwright = pytest.importorskip('playwright.async_api')
+    from engine.web import HEAD, REGION
+    collect = pathlib.Path(__file__).resolve().parents[1].joinpath('engine/collect.js')
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch()
+        except playwright.Error as e:  # no browser binary on this machine
+            pytest.skip(f'chromium unavailable: {e}')
+        context = await browser.new_context(service_workers='block')
+        await context.add_init_script(path=str(collect))
+        page = await context.new_page()
+        errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        await page.route('https://example.test/**', lambda r: r.fulfill(body=SITE, content_type='text/html'))
+        await page.goto('https://example.test/book/atomic')
+        await page.wait_for_function('document.body.dataset.sw')
+        details = await page.evaluate(REGION, {'heading': 'Details'})
+        main = await page.evaluate(REGION, {'landmark': 'main'})
+        missing = await page.evaluate(REGION, {'landmark': 'nav'})
+        hidden = await page.evaluate(REGION, {'landmark': 'footer'})
+        contents = await page.evaluate(REGION, {'selector': '#plan'})
+        invalid = await page.evaluate(REGION, {'selector': 'p[['})
+        head = await page.evaluate(HEAD, 'Buy now')
+        blocked = await page.evaluate('window.__pex.service_workers_blocked')
+        worker = await page.evaluate('document.body.dataset.sw')
+        await browser.close()
+
+    # A section runs to the next heading of its own level, so a subsection stays in and hidden text stays out.
+    assert details['text'].split('\n') == ['Hardcover, 320 pages, signed', 'shown anyway', 'Format', 'Paperback too']
+    assert 'Five stars' in main['text'] and 'Deep Work' not in main['text']
+    # A region that is there but not rendered reads as nothing, not as its source text.
+    assert hidden == {'text': ''}
+    # display:contents has no box of its own, but what it holds is on screen.
+    assert contents == {'text': 'Paid plan'}
+    assert missing == {'error': 'No <nav> region on this page'} and invalid['error'].startswith('Not a valid CSS selector')
+    assert head['title'] == 'Atomic Habits — Shop' and {'name': 'description', 'property': '', 'content': 'Tiny changes'} in head['meta']
+    assert {'rel': 'canonical', 'href': 'https://example.test/book/atomic'} in head['link']
+    assert [i['@type'] for i in head['jsonld']] == ['Book', 'Offer'] and head['jsonld_errors'] == 1
+    # A hidden link is not a link a person can follow. The exact text is listed first, and every address is absolute.
+    assert [(a['text'], a['href'][len('https://example.test'):]) for a in head['anchors']] == [
+        ('Buy now', '/buy/atomic'), ('Buy now', '/buy/contents'), ('Buy now as a gift', '/buy/gift'), ('Buy now for a friend', '/buy/other')]
+    # The site's own registration code ran on its normal path: no error, no worker, one attempt counted.
+    assert errors == [] and worker == 'true' and blocked == 1

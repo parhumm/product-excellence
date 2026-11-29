@@ -185,3 +185,54 @@ def test_shaping_asked_for_alongside_a_route_cannot_undo_the_switch_it_rides_on(
     # The switch happened and is recorded; nothing rolled it back because the shaping failed.
     assert relay.switch.await_args.args[:2] == (ROUTE['id'], None) and relay.switch.await_count == 1
     assert browser.faults == [{'route': ROUTE['id']}]
+
+
+def test_a_goal_after_an_operator_step_reads_the_page_as_it_is_now(tmp_path, monkeypatch):
+    out = scenario_journey(tmp_path, monkeypatch)
+    # The operator moved the page to Account; the goal must not act on the page from before the pause.
+    action_prompts = [p for p in out.prompts if 'Choose ONE legitimate next browser action' in p]
+    assert action_prompts and 'Account' in action_prompts[0] and 'Now playing' not in action_prompts[0].split('\n', 1)[1]
+
+
+def expectation_journey(tmp_path, monkeypatch, met, until=None, **extra):
+    async def release(worker, waiting, saved):
+        raise AssertionError('This scenario asks nobody for anything')
+    planned = [{'type': 'finish', 'target': '', 'value': '', 'options': [], 'outcome': 'success', 'expectation_met': met,
+                'reason': 'The account page shows ' + ('the plan name' if met else 'no plan at all')}]
+    return web_pause_journey(tmp_path, monkeypatch, planned, lambda value: [], release,
+                             mission_goal='Check the account page', page_text={'value': 'Account'},
+                             scenario=[{'goal': 'Open the account page', 'expect': 'The plan name is shown',
+                                        **({'until': {'text': until}} if until else {})},
+                                       {'check': {'text': 'Account', 'within': 1}}],
+                             pillars=['functionality'], max_seconds=120, **extra)
+
+
+def test_a_goal_reached_short_of_its_expectation_fails_and_becomes_a_finding(tmp_path, monkeypatch):
+    out = expectation_journey(tmp_path, monkeypatch, met=False)
+    run = out.run
+    goal = run['scenario'][0]
+    assert goal['status'] == 'failed' and goal['expectation'] == 'unmet' and goal['reason'].startswith('Expectation not met: ')
+    # The page was still reached, so the check after it ran.
+    assert run['scenario'][1]['status'] == 'passed' and run['mission_outcome'] == 'blocked'
+    finding = next(f for f in run['findings'] if f['rule'].endswith('-1-expect'))
+    assert finding['expected'] == 'The plan name is shown' and finding['source'] == 'ai'
+    assert finding['verifier_status'] == 'UNCONFIRMED' and finding['evidence_id'] in goal['evidence']
+    action_prompt = next(p for p in out.prompts if 'Choose ONE legitimate next browser action' in p)
+    assert 'expectation_met' in action_prompt and 'The plan name is shown' in action_prompt
+
+
+def test_a_goal_that_meets_its_expectation_passes_and_the_page_options_reach_the_browser(tmp_path, monkeypatch):
+    out = expectation_journey(tmp_path, monkeypatch, met=True, viewport='360x800', color_scheme='dark')
+    assert [s['status'] for s in out.run['scenario']] == ['passed', 'passed'] and out.run['scenario'][0]['expectation'] == 'met'
+    assert not [f for f in out.run['findings'] if f['rule'].startswith('scenario-')]
+    options = out.browser.new_context.await_args.kwargs
+    assert options['viewport'] == {'width': 360, 'height': 800} and options['color_scheme'] == 'dark'
+
+
+def test_a_goal_stopped_early_by_its_text_still_has_its_expectation_judged(tmp_path, monkeypatch):
+    out = expectation_journey(tmp_path, monkeypatch, met=False, until='Account')
+    goal = out.run['scenario'][0]
+    # The text was already there, so no action was planned, but the expectation was judged, not assumed.
+    assert goal['status'] == 'failed' and goal['expectation'] == 'unmet'
+    assert not [p for p in out.prompts if 'Choose ONE legitimate next browser action' in p]
+    assert [p for p in out.prompts if 'No further actions are permitted' in p and 'The plan name is shown' in p]

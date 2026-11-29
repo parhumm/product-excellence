@@ -86,7 +86,7 @@ def test_the_report_carries_the_runs_own_numbers(run_folder):
     assert 'chromium' in page and 'mobile viewport' in page and '12 AI calls' in page
     assert 'Plans do not say whether they renew −15 (not confirmed)' in page
     assert 'https://example.test/pricing' in page
-    assert '1 P2' in page and '3 mutating requests were blocked' in page
+    assert '1 P2' in page and '3 requests were blocked by the browser policy' in page
 
 
 def test_the_narrative_supplies_only_judgment(run_folder):

@@ -219,6 +219,11 @@ ticket. You can also publish the run to your team server, below.
 The [user manual](docs/USER_MANUAL.md) explains missions, scores, competitor
 benchmarks, test accounts and the limits of what any of this proves.
 
+For a local development website, explicitly approve its exact address in
+`data/local-sites.json` on the Mac running the tests. See
+[local website testing](docs/REFERENCE.md#local-website-testing). This approval
+stays on that Mac; importing a mission does not grant local-network access.
+
 To test something the ten presets do not cover, open Claude Code in this folder
 and type `/pex-mission-write` followed by a plain sentence. The
 [skills guide](docs/SKILLS.md) lists the ten skills that come with the app.

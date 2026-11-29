@@ -143,6 +143,16 @@ def test_action_projection_carries_state_and_problems_only():
         assert dropped not in projected
 
 
+def test_capture_masks_reach_action_review_and_critic_without_field_values():
+    from engine.prompts import prompt_observation, prompt_note
+    original = observation()
+    original['screenshot_masks'] = [{'id': 'pex-password', 'box': {'x': 4, 'y': 8, 'width': 100, 'height': 32}}]
+    for purpose in ('action', 'review', 'verify'):
+        assert prompt_observation(original, purpose)['screenshot_masks'] == original['screenshot_masks']
+        assert 'capture redactions, not website overlays' in prompt_note(purpose)
+        assert 'unrecorded overlays' in prompt_note(purpose)
+
+
 def test_finding_and_action_projections_drop_bookkeeping_only():
     from engine.prompts import prompt_actions, prompt_finding, prompt_findings
     finding = {'id': 'x', 'run_id': 'r', 'fingerprint': 'fp', 'confidence': None, 'status': 'open',
@@ -181,3 +191,30 @@ def test_review_keeps_console_source_and_leaves_stacks_in_evidence():
     assert event['message'] == 'boom' and event['name'] == 'TypeError' and event['step'] == 1
     assert 'stack' not in event and 'page_url' not in event and 'at' not in event
     assert 'stack trace' in REVIEW_NOTE
+
+
+def test_head_projection_compacts_jsonld_within_its_budget():
+    from engine.prompts import HEAD_JSONLD_CHARS, prompt_head
+    head = prompt_head({'description': 'A film', 'canonical': 'https://example.com/m',
+                        'jsonld': ['{ "@type" : "Movie",\n  "name": "Ran" }', '{broken', {'@type': 'Person'}]})
+    assert head['jsonld'] == ['{"@type":"Movie","name":"Ran"}', 'unparsed: {broken', '{"@type":"Person"}']
+    big = prompt_head({'jsonld': [json.dumps({'@type': 'Thing', 'n': 'x' * 2000})] * 3})
+    assert big['jsonld_omitted'] == 2 and big['jsonld'][-1].endswith('…')
+    assert sum(len(b) for b in big['jsonld']) <= HEAD_JSONLD_CHARS + 1
+
+
+def test_the_critic_sees_the_sign_in_that_preceded_a_denial():
+    from engine.prompts import EARLIER_TEXT_CHARS, prompt_earlier
+    pages = [{'id': f'step-{i:03d}', 'url': f'https://example.com/{i}', 'title': f'Page {i}',
+              'text': 'Howdy, release_qa_subscriber ' + 'x' * 3000 if i == 4 else f'page {i}', 'dom': 'big'}
+             for i in range(7)]
+    actions = [{'type': 'click', 'target': 'c1', 'evidence_before': f'step-{i:03d}', 'evidence_after': f'step-{i + 1:03d}',
+                'at': 'now'} for i in range(6)]
+    earlier = prompt_earlier(pages, actions, 'step-005')
+    assert [o['id'] for o in earlier['observations']] == ['step-002', 'step-003', 'step-004']
+    assert earlier['observations'][-1]['text'].startswith('Howdy') and len(earlier['observations'][-1]['text']) == EARLIER_TEXT_CHARS
+    assert 'dom' not in earlier['observations'][0]
+    # The actions that led from the earliest of them to the denied page, without bookkeeping.
+    assert [a['evidence_after'] for a in earlier['actions']] == ['step-003', 'step-004', 'step-005']
+    assert 'at' not in earlier['actions'][0]
+    assert prompt_earlier(pages, actions, 'step-000') == {} and prompt_earlier(pages, actions, 'gone') == {}

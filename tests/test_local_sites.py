@@ -1,0 +1,176 @@
+"""Explicit local test origins stay on this Mac and never open another private service."""
+import asyncio
+import copy
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import AsyncMock
+
+import pytest
+from engine import policy
+from engine.contracts import Mission, NetworkProfile
+
+
+@pytest.fixture
+def approval(tmp_path, monkeypatch):
+    path = tmp_path / 'local-sites.json'
+    monkeypatch.setattr(policy, 'LOCAL_SITES', path)
+    monkeypatch.setattr(policy, 'CONSOLE_PORTS', {8741, 8742})
+    return path
+
+
+def test_local_approval_is_exact_and_machine_owned(approval):
+    m = {'url': 'http://shop-test.local/', 'allowed_domains': ['shop-test.local']}
+    url = m['url'] + 'wp-admin/'
+    assert not policy.network_allowed(url, m, ['127.0.0.1'])
+    # An imported mission cannot provide its own permission.
+    assert not policy.network_allowed(url, {**m, 'local_sites': [m['url']]}, ['127.0.0.1'])
+    approval.write_text(json.dumps([m['url']]))
+    assert policy.allowed_url(url, m)
+    assert policy.network_allowed(url, m, ['127.0.0.1', '::1'])
+    assert policy.network_allowed('http://shop-test.local:80/a', m, ['127.0.0.1'])
+    for other in ['https://shop-test.local/a', 'http://shop-test.local:8080/a',
+                  'http://www.shop-test.local/a', 'http://127.0.0.1/a',
+                  'http://other.local/a', 'http://user:secret@shop-test.local/a']:
+        assert not policy.network_allowed(other, m, ['127.0.0.1'])
+    # Approving a second site does not make it a subresource of the first.
+    approval.write_text(json.dumps([m['url'], 'http://other.local']))
+    assert not policy.network_allowed('http://other.local/', m, ['127.0.0.1'])
+    for addresses in [[], ['192.168.1.1'], ['10.0.0.1'], ['169.254.169.254'],
+                      ['127.0.0.1', '192.168.1.1'], ['127.0.0.1', '8.8.8.8'], ['invalid']]:
+        assert not policy.network_allowed(url, m, addresses)
+    assert policy.network_allowed('https://public.example/a', m, ['8.8.8.8'])
+    approval.unlink()
+    assert not policy.network_allowed(url, m, ['127.0.0.1'])
+
+
+@pytest.mark.parametrize('contents', ['{}', 'null', 'broken', '[12]',
+    '["http://shop-test.local/path"]', '["http://shop-test.local?x=1"]',
+    '["http://shop-test.local#x"]', '["http://*.local"]'])
+def test_invalid_approval_never_grants_access(approval, contents):
+    approval.write_text(contents)
+    m = {'url': 'http://shop-test.local/', 'allowed_domains': []}
+    assert not policy.network_allowed(m['url'], m, ['127.0.0.1'])
+
+
+def test_console_ports_stay_protected_even_when_listed(approval):
+    sites = [f'http://{host}:{port}' for host in ['localhost', '127.0.0.1', 'console.local']
+             for port in [8741, 8742]]
+    approval.write_text(json.dumps(sites))
+    for site in sites:
+        m = {'url': site, 'allowed_domains': []}
+        assert not policy.network_allowed(site + '/api/state', m, ['127.0.0.1'])
+    demo = {'url': 'http://localhost:8741/demo', 'allowed_domains': []}
+    assert policy.network_allowed(demo['url'], demo, ['127.0.0.1'])
+    assert not policy.network_allowed('http://localhost:8741/api/state', demo, ['127.0.0.1'])
+
+
+def test_local_approval_keeps_action_and_write_policy(approval):
+    site = 'http://127.0.0.1:8033'
+    approval.write_text(json.dumps([site]))
+    m = {'url': site, 'allowed_domains': [], 'mode': 'audit'}
+    assert policy.allowed_url(site + '/login', m)
+    assert not policy.mutation_allowed('POST', site + '/login', m)
+    assert policy.mutation_allowed('POST', site + '/login', {**m, 'mode': 'journey'})
+    assert not policy.action_allowed({'type': 'click'}, m, {'text': 'Delete account'})[0]
+    assert not policy.mutation_allowed('POST', 'http://127.0.0.1:8034/login', {**m, 'mode': 'journey'})
+
+
+def test_actual_console_port_is_protected(approval):
+    import app as console
+    from starlette.requests import Request
+    from starlette.responses import Response
+    port = 8877
+    approval.write_text(json.dumps([f'http://console.local:{port}']))
+    request = Request({'type': 'http', 'method': 'GET', 'scheme': 'http', 'path': '/',
+                       'query_string': b'', 'headers': [(b'host', f'localhost:{port}'.encode())],
+                       'server': ('127.0.0.1', port)})
+    asyncio.run(console.local_boundary(request, AsyncMock(return_value=Response())))
+    m = {'url': f'http://console.local:{port}', 'allowed_domains': []}
+    assert not policy.network_allowed(m['url'] + '/api/state', m, ['127.0.0.1'])
+
+
+def test_real_runner_local_site_and_cross_port_subresource(tmp_path, monkeypatch, approval):
+    from engine import runner as runtime
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.server.server_port, self.path))
+            body = (f'<!doctype html><html lang="en"><title>Local test site</title>'
+                    f'<main><h1>Actual local page</h1><label for="pw">Password</label><input id="pw" type="password"></main><script>'
+                    f'fetch("/ping");fetch("http://127.0.0.1:{other.server_port}/private").catch(()=>{{}});'
+                    f'</script></html>') if self.path == '/' else 'ok'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    other = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    site = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    for server in [other, site]:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{site.server_port}/'
+    saved = []
+
+    async def write(kind, value):
+        saved.append(copy.deepcopy(value))
+        return value
+
+    def run(id):
+        mission = Mission(name='Local browser regression', url=url, goal='Inspect the actual local page',
+                          mode='audit', provider='none', max_seconds=60, pillars=['functionality']).model_dump()
+        record = dict(id=id, mission_id=id, mission=mission, status='queued',
+                      network_snapshot=NetworkProfile(name='Baseline').model_dump(), observations=[], actions=[],
+                      events=[], findings=[], http=[], console=[], coverage={}, ai_calls=0, ai_usage=[],
+                      ai_totals={}, replay_of='', baseline_id='')
+        monkeypatch.setattr(runtime, 'read', AsyncMock(return_value=record))
+        asyncio.run(runtime.Runner().execute(id))
+        return saved[-1]
+
+    monkeypatch.setattr(runtime, 'DATA', tmp_path)
+    (tmp_path / 'artifacts').mkdir()
+    monkeypatch.setattr(runtime, 'ARTIFACTS', tmp_path / 'artifacts')
+    monkeypatch.setattr(runtime, 'write', write)
+    monkeypatch.setattr(runtime.hub, 'enabled', lambda: False)
+    try:
+        denied = run('unapproved')
+        assert denied['status'] == 'blocked'
+        assert 'local-sites.json' in denied['error']
+        assert denied['blocked_request_log'][0]['reason'].startswith('Private address blocked')
+        assert not requests
+        approval.write_text(json.dumps([url]))
+        permitted = run('approved')
+        assert permitted['status'] == 'completed', permitted.get('error')
+        assert any(o['title'] == 'Local test site' for o in permitted['observations'])
+        observation = permitted['observations'][0]
+        masks = observation['screenshot_masks']
+        assert len(masks) == 1 and masks[0]['box']['width'] > 0
+        password = next(c for c in observation['controls'] if c.get('input_type') == 'password')
+        assert masks[0]['id'] == password['id']
+        assert set(masks[0]) == {'id', 'box'}  # Mask metadata never includes field values.
+        assert (site.server_port, '/ping') in requests
+        assert not any(port == other.server_port for port, _ in requests)
+        assert any('/private' in b['url'] for b in permitted['blocked_request_log'])
+        assert permitted['gate'] == 'warn'  # A blocked resource is incomplete coverage, never a clean pass.
+    finally:
+        for server in [site, other]:
+            server.shutdown()
+            server.server_close()
+
+
+def test_an_unapproved_local_target_is_refused_before_a_browser_starts(approval):
+    from engine.runner import unapproved_local
+    site = {'url': 'http://127.0.0.1:8080/', 'allowed_domains': []}
+    refused = asyncio.run(unapproved_local(site))
+    assert 'http://127.0.0.1:8080 is a local site that is not approved' in refused and str(approval) in refused
+    approval.write_text(json.dumps(['http://127.0.0.1:8080']))
+    assert asyncio.run(unapproved_local(site)) == ''
+    assert 'own port' in asyncio.run(unapproved_local({'url': 'http://127.0.0.1:8742/', 'allowed_domains': []}))
+    assert 'private network' in asyncio.run(unapproved_local({'url': 'http://10.0.0.1/', 'allowed_domains': []}))
+    # The shipped demo and a name that does not resolve are left to the runtime guard.
+    assert asyncio.run(unapproved_local({'url': 'http://127.0.0.1:8741/demo/', 'allowed_domains': []})) == ''
+    assert asyncio.run(unapproved_local({'url': 'http://pex-nowhere.invalid/', 'allowed_domains': []})) == ''

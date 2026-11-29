@@ -8,7 +8,11 @@ from urllib.parse import urlsplit
 # editing and exchange representation only; the mission never keeps the text.
 # The same vocabulary runs on an Android device and in a browser page.
 PLACEHOLDER=re.compile(r'<[^<>]{0,120}>')
-ORACLES=('text','text_absent','screen','playing','notification','no_crash')
+ORACLES=('text','text_absent','screen','playing','notification','no_crash','title','meta','link','href','jsonld')
+# Facts only a browser page has: its head, its links and its structured data.
+WEB_ORACLES=('title','meta','link','href','jsonld')
+LANDMARKS=('main','header','footer','nav','aside')
+VIEWPORT=r'^(desktop|mobile|tablet|[1-9][0-9]{2,3}x[1-9][0-9]{2,3})$'
 EVENTS=('route','network','speed','delay_ms','kill','home','back','wait','relaunch','deep_link','open_notification')
 # A stored egress record, or the absence of one. Never a path: the ID is looked up before any
 # secret file is opened.
@@ -54,6 +58,62 @@ class Until(BaseModel):
     model_config=ConfigDict(**STRICT)
     text: str = Field(min_length=1, max_length=300)
 
+class Scope(BaseModel):
+    """Where on the page a text fact is read: a landmark, the section under a heading, or a CSS selector."""
+    model_config=ConfigDict(**STRICT)
+    landmark: Literal['main','header','footer','nav','aside'] | None = None
+    heading: str = Field(default='', max_length=300)
+    selector: str = Field(default='', max_length=300)
+    @model_validator(mode='before')
+    @classmethod
+    def shorthand(cls,v):return {'landmark':v} if isinstance(v,str) else v
+    @model_validator(mode='after')
+    def one(self):
+        if sum(bool(x) for x in (self.landmark,self.heading,self.selector))!=1:raise ValueError('Scope text with exactly one of: a landmark ('+', '.join(LANDMARKS)+'), heading or selector')
+        return self
+
+class Title(BaseModel):
+    """The document title. Every part given must hold."""
+    model_config=ConfigDict(**STRICT)
+    equals: str = Field(default='', max_length=300)
+    contains: str = Field(default='', max_length=300)
+    max_length: int | None = Field(default=None, ge=1, le=1000)
+    @model_validator(mode='after')
+    def some(self):
+        if not (self.equals or self.contains or self.max_length):raise ValueError('A title check needs equals, contains or max_length')
+        return self
+
+class Meta(BaseModel):
+    """A <meta> tag found by its name or property. Without contains, it only has to exist."""
+    model_config=ConfigDict(**STRICT)
+    name: str = Field(min_length=1, max_length=100)
+    contains: str = Field(default='', max_length=300)
+
+class Link(BaseModel):
+    """A <link> in the head, found by its rel."""
+    model_config=ConfigDict(**STRICT)
+    rel: str = Field(min_length=1, max_length=100)
+    href_contains: str = Field(default='', max_length=300)
+
+class Href(BaseModel):
+    """The address of a link found by its visible text. The link is read, never opened."""
+    model_config=ConfigDict(**STRICT)
+    text: str = Field(min_length=1, max_length=300)
+    contains: str = Field(default='', max_length=300)
+
+class JsonLd(BaseModel):
+    """A JSON-LD item of one @type, and optionally one of its fields (dotted path)."""
+    model_config=ConfigDict(**STRICT)
+    type: str = Field(min_length=1, max_length=100)
+    field: str = Field(default='', max_length=200)
+    equals: str = Field(default='', max_length=300)
+    present: bool = True
+    @model_validator(mode='after')
+    def coherent(self):
+        if self.equals and not self.field:raise ValueError('equals compares a field; name the field')
+        if self.equals and not self.present:raise ValueError('A field cannot both be absent and equal a value')
+        return self
+
 class Oracle(BaseModel):
     model_config=ConfigDict(**STRICT)
     text: str = Field(default='', max_length=4000)
@@ -62,6 +122,12 @@ class Oracle(BaseModel):
     playing: bool | None = None
     notification: Notification | None = None
     no_crash: bool | None = None
+    title: Title | None = None
+    meta: Meta | None = None
+    link: Link | None = None
+    href: Href | None = None
+    jsonld: JsonLd | None = None
+    in_: Scope | None = Field(default=None, alias='in')
     policy: Literal['confirmed','unknown'] = 'confirmed'
     severity: Literal['P1','P2','P3','info'] = 'P2'
     required: bool | None = None
@@ -71,6 +137,7 @@ class Oracle(BaseModel):
     def one_oracle(self):
         chosen=[k for k in ORACLES if getattr(self,k) not in (None,'')]
         if len(chosen)!=1:raise ValueError('A check or hold states exactly one of: '+', '.join(ORACLES))
+        if self.in_ and chosen[0] not in ('text','text_absent'):raise ValueError('in scopes a text or text_absent fact')
         # An unknown expectation is an observation: it never blocks a release, so it cannot be required.
         if self.policy=='unknown':
             if self.required:raise ValueError('An unknown-policy observation records what happened; it cannot be required')
@@ -117,6 +184,8 @@ class Step(BaseModel):
     name: str = Field(default='', max_length=200)
     goal: str = Field(default='', max_length=4000)
     until: Until | None = None
+    # What the page must show once the goal is reached, judged by the AI worker.
+    expect: str = Field(default='', max_length=2000)
     manual: str = Field(default='', max_length=4000)
     ask: str = Field(default='', max_length=80)
     timeout: int | None = Field(default=None, ge=1, le=1800)
@@ -136,6 +205,7 @@ class Step(BaseModel):
         chosen=[k for k in KINDS if getattr(self,k) not in (None,'')]
         if len(chosen)!=1:raise ValueError('Each step is exactly one of: '+', '.join(KINDS))
         if self.until is not None and not self.goal:raise ValueError('until describes when a goal step may stop early')
+        if self.expect and not self.goal:raise ValueError('expect describes what a goal step should find')
         if self.timeout is not None and not self.manual:raise ValueError('timeout is how long an operator step may wait')
         if self.ask and not self.manual:raise ValueError('ask names the value an operator step supplies')
         if self.goal and len(self.goal)<5:raise ValueError('Describe the goal in at least five characters')
@@ -158,7 +228,10 @@ class Mission(BaseModel):
     # Benchmark mode pursues the same goal on the own site and then on each competitor start URL.
     competitors: list[str] = Field(default_factory=list, max_length=10)
     browser: Literal['chromium','firefox','webkit'] = 'chromium'
-    viewport: Literal['desktop','mobile','tablet'] = 'desktop'
+    # A preset name, or WIDTHxHEIGHT in CSS pixels such as 360x800.
+    viewport: str = Field(default='desktop', pattern=VIEWPORT)
+    # Empty leaves the browser's own default.
+    color_scheme: Literal['','light','dark','no-preference'] = ''
     network: str = 'baseline'
     auto_replay: bool = False
     observe_seconds: int = Field(default=0, ge=0, le=300)
@@ -191,6 +264,11 @@ class Mission(BaseModel):
         if not v:return v
         u=urlsplit(v)
         if u.scheme not in ('http','https') or not u.hostname or u.username or u.password: raise ValueError('Use an HTTP(S) URL without credentials')
+        return v
+    @field_validator('viewport')
+    @classmethod
+    def viewport_size(cls,v):
+        if 'x' in v and not all(240<=int(n)<=3840 for n in v.split('x')):raise ValueError('A custom viewport is WIDTHxHEIGHT with each side from 240 to 3840 pixels')
         return v
     @field_validator('model','model_max')
     @classmethod
@@ -244,6 +322,10 @@ class Mission(BaseModel):
             # Egress is allowed here now: the run owns a relay and the emulator is launched against it.
             if self.mode=='benchmark' or self.competitors or self.persona_id or self.login_identifier or self.login_password:raise ValueError('Android missions do not support benchmark, competitors, personas or sign-in')
             if 'seo_aeo' in self.pillars:raise ValueError('Android missions do not support SEO/AEO')
+            if self.color_scheme:raise ValueError('A colour scheme applies to website missions')
+            for number,step in enumerate(self.scenario,1):
+                oracle=step.check or step.hold
+                if oracle and (oracle.kind in WEB_ORACLES or oracle.in_):raise ValueError(f'Step {number}: {"in" if oracle.in_ else oracle.kind} reads a web page; Android checks read the screen')
             if self.url and urlsplit(self.url).scheme!='https':raise ValueError('Android deep links require HTTPS')
         if self.mode!='audit' and (self.provider=='none' or self.ai_budget==0):
             raise ValueError('Journeys require an AI worker and a positive AI-call budget')
@@ -269,7 +351,7 @@ class GoalRequest(BaseModel):
     goal: str = Field(min_length=3, max_length=4000)
     url: str = ''
     mode: Literal['journey','explore','audit','benchmark'] = 'journey'
-    viewport: Literal['desktop','mobile','tablet'] = 'desktop'
+    viewport: str = Field(default='desktop', pattern=VIEWPORT)
     provider: Literal['codex','claude','auto','none'] = 'auto'
     codex_account: str = Field(default='', max_length=80)
     competitors: list[str] = Field(default_factory=list, max_length=10)

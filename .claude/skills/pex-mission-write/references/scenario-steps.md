@@ -8,7 +8,9 @@ fewest that answer the question.
 Every step is exactly one of these five, plus an optional `name` used only as a label.
 
 - `goal: "…"` — one instruction the AI worker carries out on the screen. Optional `until: {text: "…"}`
-  stops the goal early once that text appears. Reaching it proves navigation, nothing later.
+  stops the goal early once that text appears. Reaching it proves navigation, nothing later. Add
+  `expect: "…"` to say what the page must show once it is reached: the AI worker judges it, and a goal
+  reached short of it fails and becomes a P2 finding. A goal that fails stops every step after it.
 - `check: {<one fact>, within: N}` — the fact has to become true once inside N seconds. Default 10.
 - `hold: {<one fact>, for: N}` — the fact has to stay true across the whole N seconds.
 - `event: {<one operation>}` — something done to the device or the page rather than to the app.
@@ -33,6 +35,16 @@ Exactly one per step.
 | `playing: true` or `false` | MediaSession reports playback, corroborated by position updates. | The first `<video>`/`<audio>` element that has loaded anything reports it. |
 | `notification: {text: "…", present: true}` | This package is showing a matching notification now. | The page created a matching notification through the Notification API. |
 | `no_crash: true` | No fatal exception or ANR attributed to this package since the last goal or event. | No uncaught page error since the last goal or event. |
+| `title: {equals, contains, max_length}` | Not available. | The document title; every part given must hold. |
+| `meta: {name: "description", contains: "…"}` | Not available. | A `<meta>` by name or property; without `contains` it only has to exist. |
+| `link: {rel: canonical, href_contains: "…"}` | Not available. | A `<link>` in the head by its rel. |
+| `href: {text: "Buy now", contains: "/buy/"}` | Not available. | The address of the link with that visible text. Read, never opened. |
+| `jsonld: {type: Book, field: author.name, equals: "…"}` | Not available. | A JSON-LD item of that `@type`, `@graph` included; `present: false` for its absence. |
+
+`text` and `text_absent` may add `in:` to read one part of a web page: `in: main` (or `header`,
+`footer`, `nav`, `aside`), `in: {heading: "Reviews"}` for the section under that heading, or
+`in: {selector: "…"}`. Use it when the same words appear elsewhere on the page, such as a price in the
+basket and in a recommendation.
 
 Three modifiers apply to any of them:
 
@@ -40,7 +52,8 @@ Three modifiers apply to any of them:
   an observation: severity info, no score deduction, never release-blocking, and never required.
 - `severity: P1 | P2 | P3 | info`, default P2, used when the fact is contradicted.
 - `required: false` for a diagnostic check that should not stop the steps that follow. Confirmed facts
-  are required by default; unknown-policy facts can never be required.
+  are required by default; unknown-policy facts can never be required. A skipped step names the step
+  that stopped it.
 
 ## The operations an event may perform
 
@@ -59,6 +72,9 @@ kept), `home` brings another tab in front so the page goes hidden, `relaunch` br
 reloads it, `back` is the browser's own back, and `deep_link` opens a URL on a host the mission is
 allowed to visit. `speed`, `delay_ms` and `network: wifi | cellular` shape the browser and need
 Chromium; `offline` and `restore` work in any browser.
+
+A website mission may also set `viewport: 360x800` (any WIDTHxHEIGHT, each side 240–3840) and
+`color_scheme: light | dark | no-preference`. Android missions refuse both.
 
 ## What a scenario cannot prove
 

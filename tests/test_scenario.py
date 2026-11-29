@@ -122,7 +122,7 @@ async def test_checks_do_not_advance_the_crash_cursor():
 
 async def test_a_required_failure_skips_the_steps_that_depend_on_it():
     results=await play([{'check':{'text':'Downloads','within':1}},{'check':{'text':'Now playing','within':1}}],Stub([screen('Nothing here')]))
-    assert [r['status'] for r in results]==['failed','skipped'] and 'required step failed' in results[1]['reason']
+    assert [r['status'] for r in results]==['failed','skipped'] and results[1]['reason']=='Step 1 is required and failed'
 
 async def test_an_optional_failure_lets_the_scenario_continue():
     device=Stub([screen('Nothing here'),screen('Now playing')])
@@ -237,3 +237,97 @@ def test_every_shipped_preset_binds_to_a_mission_on_either_platform_and_survives
             again=Mission.model_validate(yaml.safe_load(yaml.safe_dump(bound.model_dump(by_alias=True),allow_unicode=True)))
             assert again.model_dump()==bound.model_dump(),preset['id']
             assert bound.platform==platform and bound.pillars==['functionality'] and bound.scenario
+
+# --- page facts, scopes and goals ---------------------------------------------
+
+class Page(Stub):
+    """A browser page: its head facts and the text of each region it has."""
+    def __init__(self,head,regions=None,text='Now playing'):
+        super().__init__([screen(text)]);self.page_head=head;self.regions=regions or {};self.asked_links=[]
+    async def head(self,link_text=''):self.asked_links.append(link_text);return self.page_head
+    async def sample(self,scope=None):
+        if not scope:return await super().sample()
+        key=next(v for v in scope.values() if v)
+        return screen(self.regions[key]) if key in self.regions else {'at':'now','activity':'','package':'','error':'No <'+key+'> region on this page'}
+
+HEAD={'url':'https://example.com/ran','title':'Ran (1985) — Watch online','meta':[{'name':'description','property':'','content':'Kurosawa epic'},{'name':'','property':'og:type','content':'video.movie'}],
+      'link':[{'rel':'canonical','href':'https://example.com/movie/ran'},{'rel':'alternate icon','href':'https://example.com/i.png'}],
+      'jsonld':[{'@type':['Movie','CreativeWork'],'name':'Ran','director':[{'@type':'Person','name':'Akira Kurosawa'}]},{'@type':'BreadcrumbList'}],
+      'jsonld_errors':0,'anchors':[{'text':'Watch now','href':'https://example.com/watch/ran'}]}
+
+async def test_page_facts_read_the_head_links_and_structured_data():
+    steps=[{'check':{'title':{'contains':'Ran','max_length':60}}},{'check':{'meta':{'name':'og:type','contains':'movie'}}},
+           {'check':{'link':{'rel':'canonical','href_contains':'/movie/'}}},{'check':{'href':{'text':'Watch now','contains':'/watch/'}}},
+           {'check':{'jsonld':{'type':'Movie','field':'director.name','equals':'Akira Kurosawa'}}},
+           {'check':{'jsonld':{'type':'Product','present':False}}},{'check':{'title':{'max_length':10},'within':1},'name':'Short title'}]
+    device=Page(HEAD);results=await play(steps,device)
+    assert [r['status'] for r in results]==['passed']*6+['failed']
+    assert results[4]['samples'][-1]['observed']=='Movie.director.name = Akira Kurosawa' and 'Watch now' in device.asked_links
+    assert results[6]['samples'][-1]['observed']=='Title «Ran (1985) — Watch online» (25 characters)'
+
+async def test_a_missing_fact_says_what_was_there_and_unparseable_data_is_not_a_negative():
+    missing=await play([{'check':{'meta':{'name':'robots'},'within':1,'required':False}},{'check':{'jsonld':{'type':'Product'},'within':1}}],Page(HEAD))
+    assert missing[0]['status']=='failed' and missing[0]['samples'][-1]['observed']=='No <meta> named robots'
+    assert missing[1]['samples'][-1]['observed']=='No JSON-LD Product (found: BreadcrumbList, CreativeWork, Movie)'
+    broken=(await play([{'check':{'jsonld':{'type':'Product'},'within':1}}],Page({**HEAD,'jsonld':[],'jsonld_errors':1})))[0]
+    assert broken['status']=='unavailable' and 'could not be parsed' in broken['reason']
+
+async def test_page_facts_on_a_device_and_missing_regions_are_unavailable():
+    on_device=(await play([{'check':{'title':{'contains':'Ran'},'within':1}}],Stub([screen()])))[0]
+    assert on_device['status']=='unavailable' and 'web page' in on_device['reason']
+    page=Page(HEAD,{'main':'Price 10 EUR','Cast':'Tatsuya Nakadai'})
+    results=await play([{'check':{'text':'10 EUR','in':'main','within':1}},{'check':{'text':'Nakadai','in':{'heading':'Cast'},'within':1}},
+                        {'check':{'text':'Kurosawa','in':'aside','within':1,'required':False}}],page)
+    assert [r['status'] for r in results]==['passed','passed','unavailable'] and 'No <aside>' in results[2]['reason']
+    assert results[0]['requested'].endswith('in the page <main>') and 'under the heading "Cast"' in results[1]['requested']
+
+def test_a_missing_text_on_a_long_page_shows_the_nearest_stretch():
+    page=('Header and navigation. '*40)+'Total: 12,90 EUR per month'
+    assert engine.missing('12.90 EUR',page,None)=='«12.90 EUR» not found in 946 characters of page text; closest: «12,90 EUR per month»'
+    assert engine.missing('Kurosawa','Paused',None).endswith(': «Paused»')
+    assert engine.found('Total',page).startswith('«Total» found: «') and '12,90 EUR' in engine.found('Total',page)
+
+async def scripted(steps,outcomes):
+    """Run steps whose goals answer from `outcomes` in order, recording what each goal was asked."""
+    asked=[]
+    async def goal(text,until,refresh=False,expect=''):
+        asked.append({'text':text,'refresh':refresh,'expect':expect});outcome=outcomes.pop(0)
+        return outcome,{'success':'Done','unmet':'Expectation not met: no plan name'}.get(outcome,'Could not get there'),['step-001']
+    script=engine.Scenario([Step.model_validate(s).model_dump() for s in steps],Stub([screen()]),notify=quiet,goal=goal,deadline=time.monotonic()+30)
+    return await script.run(),asked
+
+async def test_a_failed_goal_stops_what_follows_and_an_unmet_expectation_does_not():
+    results,_=await scripted([{'goal':'Open the account page','name':'Account'},{'check':{'text':'Now playing','within':1}}],['blocked'])
+    assert [r['status'] for r in results]==['failed','skipped'] and results[1]['reason']=='Step 1 «Account» did not reach its outcome'
+    assert engine.outcome(results,2)[0]=='blocked'
+    results,asked=await scripted([{'goal':'Open the account page','expect':'The plan name is shown'},{'check':{'text':'Now playing','within':1}}],['unmet'])
+    assert [r['status'] for r in results]==['failed','passed'] and results[0]['expectation']=='unmet' and results[0]['oracle']=='expect'
+    assert asked[0]['expect']=='The plan name is shown' and engine.outcome(results,2)[0]=='blocked'
+
+async def test_a_goal_after_any_other_step_looks_at_the_page_again():
+    steps=[{'goal':'Open the film'},{'goal':'Open its cast'},{'event':{'wait':1}},{'goal':'Open the trailer'},
+           {'check':{'text':'Now playing','within':1}},{'goal':'Play it'}]
+    results,asked=await scripted(steps,['success']*4)
+    assert [a['refresh'] for a in asked]==[False,False,True,True] and all(r['status']=='passed' for r in results)
+
+def test_new_step_fields_are_validated_and_leave_old_digests_alone():
+    from engine.evaluate import scenario_digest
+    for bad,words in [({'check':{'text':'a','expect':'b'}},'Extra inputs'),({'check':{'screen':{'contains':'x'},'in':'main'}},'in scopes a text'),
+                      ({'check':{'text':'a','in':{'heading':'A','selector':'b'}}},'exactly one of'),({'check':{'title':{}}},'equals, contains or max_length'),
+                      ({'check':{'jsonld':{'type':'Movie','equals':'x'}}},'name the field'),({'hold':{'text':'a','for':2},'expect':'b'},'expect describes')]:
+        with pytest.raises(ValueError,match=words):Step.model_validate(bad)
+    old={'check':{'text':'Now playing','within':5}}
+    dumped=Step.model_validate(old).model_dump()
+    assert dumped['check']['in'] is None and dumped['expect']==''
+    legacy={k:v for k,v in dumped.items() if k!='expect'};legacy['check']={k:v for k,v in dumped['check'].items() if k not in ('in','title','meta','link','href','jsonld')}
+    assert scenario_digest([dumped])==scenario_digest([legacy])
+    assert scenario_digest([Step.model_validate({**old,'check':{**old['check'],'in':'main'}}).model_dump()])!=scenario_digest([dumped])
+
+def test_a_page_size_and_colour_scheme_belong_to_website_missions():
+    web=dict(name='Site',url='https://example.com',goal='Check the page',mode='audit',provider='none')
+    assert Mission(**web,viewport='360x800',color_scheme='dark').viewport=='360x800'
+    for viewport in ('100x800','360x800x2','huge','4000x800'):
+        with pytest.raises(ValueError):Mission(**web,viewport=viewport)
+    with pytest.raises(ValueError,match='website missions'):mission(color_scheme='dark')
+    with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'title':{'contains':'a'}}}])
+    with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'text':'a','in':'main'}}])

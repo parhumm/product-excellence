@@ -9,13 +9,14 @@ p.add_argument('--url',default='http://127.0.0.1:8741')
 sp=p.add_subparsers(dest='command',required=True)
 sp.add_parser('health');sp.add_parser('missions');sp.add_parser('targets')
 sp.add_parser('models',help='List selectable AI models with their estimated prices')
-r=sp.add_parser('run');r.add_argument('mission_id');r.add_argument('--wait',action='store_true');r.add_argument('--network');r.add_argument('--build',default='');r.add_argument('--visibility',choices=['team','local'])
+r=sp.add_parser('run');r.add_argument('mission_id');r.add_argument('--wait',action='store_true');r.add_argument('--json',action='store_true',help='With --wait, print one JSON object: the run, its AI calls and the estimated cost');r.add_argument('--network');r.add_argument('--build',default='');r.add_argument('--visibility',choices=['team','local'])
 apps=sp.add_parser('apps');apps_sub=apps.add_subparsers(dest='apps_command',required=True);upload=apps_sub.add_parser('upload');upload.add_argument('file');upload.add_argument('--project',required=True);upload.add_argument('--target')
 share=sp.add_parser('share');share.add_argument('kind',choices=['target','mission','run']);share.add_argument('id')
 k=sp.add_parser('continue',help='Carry on a finished run from the page it stopped on')
 k.add_argument('run_id');k.add_argument('--ai-calls',type=int,default=0,help='Extra AI calls; 0 repeats the mission budget')
 k.add_argument('--steps',type=int,default=0,help='Extra steps; 0 repeats the mission limit');k.add_argument('--wait',action='store_true')
-i=sp.add_parser('import');i.add_argument('file')
+k.add_argument('--json',action='store_true',help='With --wait, print one JSON object: the run, its AI calls and the estimated cost')
+i=sp.add_parser('import');i.add_argument('file');i.add_argument('--update',metavar='MISSION_ID',help='Change this mission: fields in the file replace its own, the rest stay')
 e=sp.add_parser('export');e.add_argument('run_id');e.add_argument('--format',choices=['json','md'],default='md')
 h=sp.add_parser('report',help='Write the shareable HTML report for a run. One AI call.')
 h.add_argument('run_id');h.add_argument('--provider',choices=['codex','claude','auto'],default='auto')
@@ -77,7 +78,19 @@ elif args.command=='apps':
  with open(args.file,'rb') as file:r=c.post(f'/targets/{target_id}/builds',headers={'X-PEX-Workspace':args.project},files={'file':file})
 elif args.command=='share':r=c.post(f'/{args.kind}s/{args.id}/share')
 elif args.command=='import':
- with open(args.file,'rb') as f:r=c.post('/import',files={'file':f})
+ if args.update:
+  from engine.contracts import Mission
+  fields={f.alias or name for name,f in Mission.model_fields.items()}
+  old=c.get('/missions/'+args.update);old.raise_for_status();old=old.json()
+  changes=yaml.safe_load(Path(args.file).read_text()) or {}
+  if not isinstance(changes,dict):sys.exit('The mission file must hold a mapping of fields')
+  unknown=sorted(set(changes)-fields)
+  if unknown:sys.exit('Not mission fields: '+', '.join(unknown))
+  # The team server rejects a blind write: send back the revision the mission carried when we read it.
+  r=c.put('/missions/'+args.update,json={k:v for k,v in {**old,**changes}.items() if k in fields},
+          headers={'X-PEX-Revision':str(old['_revision'])} if old.get('_revision') is not None else {})
+ else:
+  with open(args.file,'rb') as f:r=c.post('/import',files={'file':f})
 elif args.command=='export':r=c.get(f'/runs/{args.run_id}/export',params={'format':args.format})
 elif args.command=='report':
  # One reasoning call reads the screens, so this waits far longer than a record fetch.
@@ -106,7 +119,13 @@ else:
   while r.json()['status'] in ('queued','running'):
    time.sleep(3);r=c.get('/runs/'+id);r.raise_for_status()
 r.raise_for_status()
-print(r.text)
-if args.command in ('run','continue') and args.wait:
- run=r.json();print(usage_report(run))
+waited=args.command in ('run','continue') and args.wait
+if waited and args.json:
+ run=r.json();totals=run.get('ai_totals') or {}
+ print(json.dumps({'run':run,'ai_calls':run.get('ai_calls',0),'ai_usage':run.get('ai_usage') or [],
+                   'est_cost_usd':totals.get('est_cost_usd'),'cost_partial':bool(totals.get('cost_partial'))},ensure_ascii=False))
+else:print(r.text)
+if waited:
+ run=r.json()
+ if not args.json:print(usage_report(run))
  sys.exit(2 if run['status']!='completed' or run.get('gate')=='block' else 1 if run.get('gate')=='warn' else 0)

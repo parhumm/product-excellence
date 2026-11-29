@@ -61,3 +61,27 @@ def test_compare_reports_what_changed(client,monkeypatch,capsys):
     result=json.loads(out)
     assert code==0 and result['compatible']
     assert [f['id'] for f in result['new']]==['candidate-f']
+
+def test_import_update_changes_only_the_fields_in_the_file(client,monkeypatch,capsys,tmp_path):
+    m=mission(client,max_steps=7)
+    assert client.get('/api/missions/'+m['id']).json()['max_steps']==7 and client.get('/api/missions/none').status_code==404
+    path=tmp_path/'m.yaml';path.write_text('goal: Audit the pricing page\nviewport: 360x800\n')
+    out,code=cli(client,monkeypatch,capsys,'import',str(path),'--update',m['id'])
+    after=client.get('/api/missions/'+m['id']).json()
+    assert code==0 and after['goal']=='Audit the pricing page' and after['viewport']=='360x800' and after['max_steps']==7
+    path.write_text('goal: x\nnot_a_field: 1\n')
+    with pytest.raises(SystemExit,match='Not mission fields: not_a_field'):
+        monkeypatch.setattr(sys,'argv',['cli.py','import',str(path),'--update',m['id']])
+        monkeypatch.setattr(httpx,'Client',lambda **kw:ApiPrefix(client))
+        exec(compile(CLI.read_text(),str(CLI),'exec'),{'__name__':'__main__'})
+    assert client.get('/api/missions/'+m['id']).json()['goal']=='Audit the pricing page'
+
+def test_run_json_prints_one_object_with_the_cost(client,monkeypatch,capsys):
+    m=mission(client)
+    def finish(seconds):
+        for run in store.all_records('run'):store.save('run',{**run,'status':'completed','gate':'warn','ai_calls':2,'ai_totals':{'est_cost_usd':0.01}})
+    monkeypatch.setattr('time.sleep',finish)
+    out,code=cli(client,monkeypatch,capsys,'run',m['id'],'--wait','--json')
+    printed=json.loads(out)
+    assert code==1 and printed['run']['status']=='completed' and printed['ai_calls']==2 and printed['est_cost_usd']==0.01
+    assert printed['cost_partial'] is False and printed['ai_usage']==[]

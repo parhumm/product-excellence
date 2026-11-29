@@ -137,29 +137,43 @@ Build it in the mission form's **Scenario** section, or start from the gallery a
 
 A journey carries no platform and leaves two to four blanks where a real value belongs. The console lists every distinct blank above the step list, fills each occurrence across the name, goal and steps at once, and keeps both submit buttons disabled — saying how many are left — until none remain. The server refuses a mission that still holds one, which is the check that counts.
 
-Each step is exactly one of five keys, plus an optional `name` used only as a label:
+Each step is exactly one of five keys, plus an optional `name` used only as a label. The example is a template: every value in angle brackets is a blank to replace with a real one, and the server refuses a mission that still holds one.
 
 ```yaml
 - goal: "Open '<Movie title>' and start playback"
+  expect: "The player shows '<Movie title>'"
 - check: {playing: true, within: 15}
+- check: {text: "Now playing", in: main}
 - event: {network: cellular}
 - hold: {playing: true, for: 20, policy: unknown}
 - manual: "Sign in as <Account B>"
 ```
 
-- `goal` gives the AI worker one instruction, with an optional `until: {text: "…"}` early stop. Reaching it proves navigation, nothing later.
+- `goal` gives the AI worker one instruction, with an optional `until: {text: "…"}` early stop. Reaching it proves navigation, nothing later. An optional `expect` says what the page must show once it is reached; the worker judges that against the page, and a goal reached short of it fails and is reported as a P2 finding. A goal after any other kind of step reads the page again before it plans, so it never acts on a page an event or a person has since changed. A goal that fails stops every step after it.
 - `check` requires a fact to become true once inside `within` seconds, default 10.
 - `hold` requires it to stay true across `for` seconds, sampled about every two seconds. The result reports how many samples were taken over how long, and gaps are recorded rather than smoothed over.
 - `event` acts on the device or the page: `route`, `network`, `speed` with an optional `delay_ms`, a standalone `delay_ms`, `wait`, `home`, `back`, `kill`, `relaunch`, `deep_link` and `open_notification`. A `route` may carry the `speed` and `delay_ms` it is to be measured under; that is one operation, not two.
 - `manual` hands the run to a person. On Android recording is stopped and confirmed stopped before the notice appears, so credentials are never recorded or sent to the AI worker; on the web it means acting outside the page, and the per-context video is not cut. The run page offers **Continue**; the wait counts against the run's own budget and is shown as the shorter of the two.
 
-A check or hold states exactly one fact: `text`, `text_absent`, `screen` (`contains` or `equals`, the focused activity on Android and the page address on the web), `playing`, `notification`, or `no_crash`. Three modifiers apply to any of them. `policy: unknown` marks a behaviour nobody has confirmed: it is recorded as an observation with severity `info`, deducts nothing, blocks nothing, and can never be required. `severity` defaults to P2. `required` defaults to true under confirmed policy; a required failure or a required measurement that could not be established stops the steps that depend on it.
+A check or hold states exactly one fact: `text`, `text_absent`, `screen` (`contains` or `equals`, the focused activity on Android and the page address on the web), `playing`, `notification`, or `no_crash`. A website mission adds five facts about the page itself:
+
+- `title: {equals, contains, max_length}`: the document title; every part given must hold.
+- `meta: {name, contains}`: a `<meta>` tag by its name or property; without `contains` it only has to exist.
+- `link: {rel, href_contains}`: a `<link>` in the head by its rel, such as `canonical`.
+- `href: {text, contains}`: the address of a link found by its visible text. The link is read, never opened.
+- `jsonld: {type, field, equals, present}`: a JSON-LD item of one `@type`, searched through `@graph`; `field` is a dotted path such as `author.name`.
+
+A missing fact reports what was there instead. When a JSON-LD block on the page does not parse, a missing item is unavailable rather than failed, because it may be in that block. `text` and `text_absent` may carry `in:` to read one part of the page: a landmark (`main`, `header`, `footer`, `nav` or `aside`), `{heading: "Reviews"}` for the section under that heading up to the next heading of its level, or `{selector: "…"}`. A region the page does not have makes the step unavailable.
+
+Three modifiers apply to any fact. `policy: unknown` marks a behaviour nobody has confirmed: it is recorded as an observation with severity `info`, deducts nothing, blocks nothing, and can never be required. `severity` defaults to P2. `required` defaults to true under confirmed policy; a required failure or a required measurement that could not be established stops the steps that depend on it, and each skipped step names the step that stopped it. Set `required: false` on a check whose failure should be reported without stopping the rest.
 
 Evidence that cannot be read is never read as a negative. An unreachable hierarchy, an unknown foreground package or a parser error makes a step **unavailable**, which is a coverage gap, not a defect. The run page lists those separately from findings, alongside the questions raised by unknown-policy steps.
 
 ### What a step means in a browser
 
 `screen` is the page address. `notification` is a notification the page itself created through the Notification API, and `open_notification` fires that notification's own click handler. `playing` reads the first `<video>` or `<audio>` element that has loaded anything. `no_crash` means no uncaught page error since the last goal or event — not that nothing failed. `kill` drops the document to `about:blank`, so in-memory state is gone while cookies and storage stay; `home` brings another tab in front so the page goes hidden; `relaunch` brings the page back and reloads it; `back` is the browser's own back; `deep_link` opens a URL only on a host the mission is already allowed to visit.
+
+A website mission's `viewport` is a preset (`desktop`, `mobile`, `tablet`) or any `WIDTHxHEIGHT` in CSS pixels with each side between 240 and 3840, such as `360x800`. `color_scheme` sets what the page reads from `prefers-color-scheme` (`light`, `dark` or `no-preference`); left empty it is the browser's default. Both belong to the run's conditions, so two runs with a different colour scheme are not compared as a release pair. Android missions refuse both, along with the page facts and `in:`.
 
 Two caveats, both refused at save time rather than discovered mid-run. Link shaping — `speed`, `delay_ms` and `network: wifi | cellular` — throttles the browser through Chromium's own emulation and is refused on any other browser; `offline` and `restore` work everywhere. A saved device state cannot be loaded into a browser: a website mission carries its signed-in session through a persona instead, and `Keep previous app data` reuses the session storage the mission's last run wrote.
 
@@ -210,6 +224,41 @@ On Linux, install Playwright's browser dependencies with
 it is a single-user tool. To share results with other people, publish them to
 the team server below.
 
+## Local website testing
+
+Local development sites need approval on the Mac that opens the browser. Create
+`data/local-sites.json` (under `PEX_DATA` when set) with the exact origins you own:
+
+```json
+["http://shop-test.local", "http://localhost:3000"]
+```
+
+The file is read for requests; changing it does not require a restart. Entries
+are origins only: scheme, exact hostname and optional port, without paths,
+credentials, queries, fragments or wildcards. Approval applies only when that
+origin is also the mission's starting origin and all resolved addresses are
+loopback. Redirects and resources on other private origins, LAN addresses and
+cloud metadata addresses remain blocked. The Product Excellence console ports
+remain protected, including an alternate listening port observed by the app.
+The existing `/demo` exception is unchanged. Invalid or absent approval files
+grant no access. A run whose starting address resolves to an unapproved local
+origin is refused before a browser starts, with the exact line to add; a private
+network address or the console's own port is refused with the reason it can
+never be approved. A blocked request is recorded with its reason and leaves
+coverage incomplete.
+
+This file is local configuration and is never part of a shared mission or
+workspace. Approval does not change visibility: choose **Only on this Mac** for
+the target, missions and runs to keep evidence private. It does not relax the
+payment/deletion controls or certificate validation. Use the site's working
+HTTP origin on an isolated Mac or install its development certificate normally.
+Use genuine test-account credentials or a captured persona for admin tests.
+
+Web screenshots mask sensitive inputs in magenta. Each observation records those
+mask locations as `screenshot_masks`, without field values, so action planning
+and evidence reviews can distinguish capture redaction from the website UI.
+The appearance underneath a mask remains unobserved.
+
 ## Team server
 
 Your configured team server exposes a public landing page at its root URL. `/console` asks for a workspace username and password and then shows that workspace's missions, runs, evidence, findings and comparisons, read only.
@@ -230,7 +279,9 @@ Schedules run while the service is alive and persist across restarts. Their mini
 .venv/bin/python scripts/cli.py missions
 .venv/bin/python scripts/cli.py run MISSION_ID --wait
 .venv/bin/python scripts/cli.py run MISSION_ID --network slow-mobile --wait
+.venv/bin/python scripts/cli.py run MISSION_ID --wait --json
 .venv/bin/python scripts/cli.py import mission.yaml
+.venv/bin/python scripts/cli.py import changes.yaml --update MISSION_ID
 .venv/bin/python scripts/cli.py export RUN_ID --format md
 .venv/bin/python scripts/cli.py report RUN_ID --provider claude --out run.html
 .venv/bin/python scripts/cli.py findings --project PROJECT_ID --grouped
@@ -241,7 +292,7 @@ Schedules run while the service is alive and persist across restarts. Their mini
 
 `report` writes the shareable standalone HTML report of a finished run — the same builder `/pex-run-brief` uses, now `engine/report.py` — through `POST /api/runs/{id}/report`, which the run page's **Export HTML** control also calls. The body carries the choice the user made there: `provider` (`codex`, `claude`, `auto`), `model` (empty or `dynamic` takes the review tier of `ai.ROUTES`), `codex_account` and `refresh`; both ids pass the mission's `model_alias` and `account_alias` validation before they reach a command line. One AI call at effort `high` reads up to six screenshots — the screens findings point at, plus the first and last — and returns only judgment: headline, ranked improvements, journey, corrections and what the run did not cover. Every number in the page comes from the record, and an item citing an evidence id the run has no screenshot for is dropped rather than rendered. The narrative is cached in the run folder as `report-narrative.json`, keyed by the provider and model asked for, while the HTML is rebuilt from the live record on every export, so later finding review is reflected without a second call. The run must be finished (409 otherwise), and the chosen worker must be signed in (409); a worker that stops answering ends the request with 504 rather than a stack trace, after ten minutes — long enough for a big run, since the call reads a whole journey at once rather than one step of it. Screenshots for a run owned by the team server are fetched into the local artifact cache first. The call is not recorded in the run's AI usage table, because a finished run's record — possibly shared and revisioned — is not rewritten by an export; the model that wrote it is named in the report's footer instead.
 
-`findings` prints findings as JSON, filtered to one workspace or one run, and `--grouped` folds one issue into one row across runs; `review` sets a finding's status (`open`, `accepted`, `resolved`, `dismissed`) and owner and reports how many earlier reports of the same issue it synced; `compare` prints what changed between two runs. `health` shows the version and the database, worker and browser readiness; `models` lists the selectable model ids with their estimated prices; `run --network` overrides the mission's profile for one run; `run --wait` prints the run's AI usage and cost estimate when it finishes. Every command accepts `--url` for a service on another port.
+`findings` prints findings as JSON, filtered to one workspace or one run, and `--grouped` folds one issue into one row across runs; `review` sets a finding's status (`open`, `accepted`, `resolved`, `dismissed`) and owner and reports how many earlier reports of the same issue it synced; `compare` prints what changed between two runs. `health` shows the version and the database, worker and browser readiness; `models` lists the selectable model ids with their estimated prices; `run --network` overrides the mission's profile for one run; `run --wait` prints the run's AI usage and cost estimate when it finishes, and with `--json` prints one JSON object instead: the run, its AI calls and the estimated cost (`continue --wait --json` does the same). `import --update` changes one mission: the fields in the file replace its own and the rest stay, and an unknown field is refused. `GET /api/missions/{id}` returns one mission. Every command accepts `--url` for a service on another port.
 
 CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
 
@@ -273,7 +324,9 @@ CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked
 - JavaScript errors: every page error and console error keeps its name, message, source location (file, line and column), page URL, observation step and stack trace. The finding carries the same detail; the review prompt receives only the source location, so prompt size does not grow with stack depth.
 - Scores: derived from the recorded findings and coverage by the fixed rule above, never measured or estimated quality. An unevaluated pillar is not scored rather than zero.
 - CRO and visual judgment: evidence-referenced AI hypotheses; no invented conversion uplift or causal claims.
-- Verification: deterministic findings are confirmed observations. AI findings begin unconfirmed; a critic reviews up to two within the call budget. AI findings carry an issue key independent of their title; replays receive the earlier issue catalog. Replay uses the original network snapshot and is a separate run; matching findings under compatible conditions are marked reproduced.
+- Verification: deterministic findings are confirmed observations. AI findings begin unconfirmed; a critic reviews up to two within the call budget. The critic also sees up to three observations taken just before the finding's own, text cut to 2,000 characters, and the actions between them, so a denied page is judged against the sign-in that preceded it.
+- Release gate: an unconfirmed `info` observation does not warn. An unmet scenario step still does, whatever its severity.
+- Service workers: every web run blocks them so each request passes the network policy. A page's own `navigator.serviceWorker.register()` receives an inert registration instead of an error, and each attempt is counted in the observation metric `service_workers_blocked`. AI findings carry an issue key independent of their title; replays receive the earlier issue catalog. Replay uses the original network snapshot and is a separate run; matching findings under compatible conditions are marked reproduced.
 - Automatic replay: when enabled, an open or accepted, non-rejected P0–P2 finding queues one child run using its own mission budget. P3/info findings do not trigger it. Children never trigger another automatic replay. This does not raise severity or relax the release gate: blocking still requires a confirmed, reproduced P0/P1.
 - Review state: a finding's status and owner belong to the issue, not to one report. Editing either writes it to every finished run of the workspace that recorded the same finding identity, and a compatible replay that no longer detects an earlier finding marks it resolved everywhere. Runs still queued or running are left alone, and a later run that detects the issue again records it as open.
 - Comparison: identifies new, persisting and not-seen-again findings and lab metric changes. It flags incompatible conditions. A missing finding in one replay does not prove resolution. Incompatible conditions, incomplete coverage, evaluation failures and policy-blocked requests suppress the not-seen-again claim. Historical AI records without issue keys remain intact; their old fingerprints are provided as legacy keys to new replays. Two old runs with differently worded AI findings cannot be reliably reconciled without review; unmatched legacy AI findings are flagged as uncertain rather than new or resolved.

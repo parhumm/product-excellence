@@ -85,9 +85,18 @@ SCENARIO_ADVICE={'text':'Reproduce this step and fix the screen that did not sho
  'notification':'Inspect what the app posts and where opening it leads',
  'no_crash':'Fix the first application stack frame in the recorded block'}
 
+# Step fields added after digests were first recorded. They count only once used, so a
+# scenario that does not use them keeps the identity, rules and replays it already had.
+LATER_FIELDS={'expect':'','in':None,'title':None,'meta':None,'link':None,'href':None,'jsonld':None}
+
+def settled(node):
+    if isinstance(node,list):return [settled(n) for n in node]
+    if not isinstance(node,dict):return node
+    return {k:settled(v) for k,v in node.items() if not (k in LATER_FIELDS and v==LATER_FIELDS[k])}
+
 def scenario_digest(steps):
     """Stable identity for one ordered scenario, so an unchanged replay keeps the same rules."""
-    return hashlib.sha256(json.dumps(steps or [],sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps(settled(steps or []),sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()[:16]
 
 def scenario_findings(run):
     """One finding per check that measured a contradiction.
@@ -98,6 +107,16 @@ def scenario_findings(run):
     digest=run.get('scenario_digest') or scenario_digest(run.get('mission',{}).get('scenario'))
     latest=(run.get('observations') or [{}])[-1];result=[]
     for step in run.get('scenario') or []:
+        if step.get('expectation')=='unmet':
+            # The AI judged the page against the step's expectation, so this awaits verification like any AI finding.
+            rule=f"scenario-{digest}-{step['number']}-expect";seen=(step.get('evidence') or [latest.get('id','')])[-1]
+            page=next((o for o in run.get('observations') or [] if o.get('id')==seen),latest)
+            item=dict(rule=rule,issue_key=rule,pillar='functionality',title=(step.get('name') or step['requested'])[:200],
+                      observed=(step.get('reason') or '')[:2000],expected=step['expect'][:2000],
+                      recommendation='Compare the page with this expectation on the same build; fix the page or the expectation',
+                      severity='P2',classification='defect',evidence_id=seen,url=page.get('url',''),
+                      verifier_status='UNCONFIRMED',source='ai',confidence=None,status='open',owner='',scenario_step=step['number'])
+            item['fingerprint']=fingerprint(item);result.append(item);continue
         if step.get('status')!='failed' or step.get('kind') not in ('check','hold'):continue
         # An unknown expectation records what happened; it is not a defect and never costs a score.
         unknown=step.get('policy')=='unknown';oracle=step.get('oracle') or step['kind']
@@ -170,6 +189,8 @@ def compare_runs(a,b):
     keys=('project_id','browser','viewport','network','persona_id','egress_id','locale','mode','pillars','provider','model','model_max','effort','success_text','max_steps','observe_seconds','competitors')
     mismatch=[k for k in keys if a['mission'].get(k)!=b['mission'].get(k)]
     if a['mission'].get('goal')!=b['mission'].get('goal'):mismatch.append('goal')
+    # Runs recorded before the setting existed used the browser default, which is what '' asks for.
+    if (a['mission'].get('color_scheme') or '')!=(b['mission'].get('color_scheme') or ''):mismatch.append('color_scheme')
     if normalized_url(a['mission'].get('url',''))!=normalized_url(b['mission'].get('url','')):mismatch.append('url')
     def network_settings(r):
         return {k:v for k,v in r.get('network_snapshot',{}).items() if k not in ('id','name','created_at','updated_at')}

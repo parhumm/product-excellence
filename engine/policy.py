@@ -1,4 +1,5 @@
-import re, ipaddress, socket
+import re, ipaddress, socket, json, os
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 SENSITIVE=re.compile(r'token|secret|password|authorization|cookie|session|api.?key|otp',re.I)
@@ -54,6 +55,44 @@ def competitor_hosts(mission):
 def allowed_hosts(mission):
     return own_hosts(mission)|competitor_hosts(mission)
 
+LOCAL_SITES = Path(os.environ.get('PEX_DATA', Path(__file__).resolve().parent.parent/'data'))/'local-sites.json'
+CONSOLE_PORTS = {8741, int(os.environ.get('PEX_PORT', '8741'))}
+
+def origin(url):
+    try:
+        u=urlsplit(url)
+        if u.scheme not in ('http','https') or not u.hostname or u.username or u.password:return None
+        port=u.port if u.port is not None else (443 if u.scheme=='https' else 80)
+        if not 1<=port<=65535:return None
+        return u.scheme,u.hostname.lower(),port
+    except ValueError:return None
+
+def approved_local_site(url,mission):
+    """Machine-local approval of one exact origin; missions and imports cannot grant it."""
+    target=origin(url)
+    if not target or target!=origin(mission.get('url','')) or target[2] in CONSOLE_PORTS:return False
+    try:
+        entries=json.loads(LOCAL_SITES.read_text())
+        if not isinstance(entries,list):return False
+        for entry in entries:
+            if not isinstance(entry,str):continue
+            u=urlsplit(entry)
+            if u.path not in ('','/') or u.query or u.fragment:continue
+            if origin(entry)==target:return True
+    except (OSError,ValueError):pass
+    return False
+
+def network_allowed(url,mission,addresses):
+    """Approval reaches only loopback, never another private network or metadata service."""
+    try:ips=[ipaddress.ip_address(a) for a in addresses]
+    except ValueError:return False
+    if not ips:return False
+    if all(ip.is_global for ip in ips):return True
+    if not all(ip.is_loopback for ip in ips):return False
+    u=urlsplit(url)
+    demo=u.hostname in ('127.0.0.1','localhost','::1') and allowed_url(url,mission)
+    return demo or approved_local_site(url,mission)
+
 def allowed_url(url, mission):
     try:
         u=urlsplit(url);port=u.port
@@ -61,6 +100,7 @@ def allowed_url(url, mission):
     if u.scheme not in ('http','https') or not u.hostname or u.username or u.password: return False
     h=u.hostname.lower(); base=(urlsplit(mission['url']).hostname or '').lower()  # an Android mission may have no deep link
     if h not in allowed_hosts(mission): return False
+    if approved_local_site(url,mission):return True
     if h in ('localhost','127.0.0.1','::1'):
         return base in ('localhost','127.0.0.1','::1') and port==urlsplit(mission['url']).port and (u.path=='/demo' or u.path.startswith('/demo/'))
     try:

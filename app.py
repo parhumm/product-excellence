@@ -79,6 +79,8 @@ async def lifespan(app):
 app=FastAPI(title='Product Excellence',version=VERSION,lifespan=lifespan)
 @app.middleware('http')
 async def local_boundary(request,call_next):
+    from engine.policy import CONSOLE_PORTS
+    if request.scope.get('server'):CONSOLE_PORTS.add(request.scope['server'][1])
     if request.url.hostname not in ('127.0.0.1','localhost','::1','testserver'):return JSONResponse({'detail':'Local access only. Use an SSH tunnel for a VPS.'},403)
     if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('x-pex-request')!='1':return JSONResponse({'detail':'Missing same-origin request header'},403)
     origin=request.headers.get('origin')
@@ -267,6 +269,8 @@ async def share_item(collection:str,id:str):
 
 @app.get('/api/missions')
 def missions():return store.all_records('mission')
+@app.get('/api/missions/{id}')
+def mission(id:str):return required('mission',id)
 def stash_password(record,password):
     # The password never enters the mission record; a blank edit keeps the stored one.
     path=store.DATA/'secrets'/f"{record['id']}.json"
@@ -362,7 +366,8 @@ async def continue_run(id:str,req:ContinueRequest):
 @app.post('/api/runs/{id}/continue-step')
 async def continue_step(id:str,req:ContinueStepRequest):
     r=await hub.io(required,'run',id)
-    if store.remote('run',r):raise HTTPException(409,'Continue an operator step on the machine running it')
+    # A shared run is still answered here when this console is the one executing it.
+    if store.remote('run',r) and r.get('origin')!=hub.origin():raise HTTPException(409,'Continue an operator step on the machine running it')
     if r['status']!='running':raise HTTPException(409,'This run is not waiting for an operator')
     try:return await runner.continue_step(id,req.step,req.token,req.value,req.skip)
     except ValueError as e:raise HTTPException(409,str(e))

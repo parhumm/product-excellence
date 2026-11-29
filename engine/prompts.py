@@ -52,16 +52,21 @@ CONTROL_NOTE = ('Control fields that are empty, false or an empty list are omitt
 HTTP_NOTE = ('http lists every response that failed or used a non-GET method; '
              'http.ok counts the remaining successful responses by resource type.')
 ACTION_NOTE = ('Each observation carries the page state and its controls. problems lists console '
-               'errors, failed responses and requests the read-only policy blocked, all seen '
+               'errors, failed responses and requests the browser policy blocked, all seen '
                'since the previous observation.')
 REVIEW_NOTE = ('Observations keep their full text, metadata, metrics, accessibility counts, '
                'console and video evidence. A metric that is null was not measurable, which '
                'is different from a measured zero. Timestamps and artifact paths are omitted. '
                'A console event keeps its source location; its stack trace and page URL stay in '
                'stored evidence and in the finding that reports it.')
-NOTES = {'action': ' '.join([ACTION_NOTE, CONTROL_NOTE, HTTP_NOTE]),
-         'review': ' '.join([REVIEW_NOTE, CONTROL_NOTE, HTTP_NOTE]),
-         'verify': ' '.join([REVIEW_NOTE, CONTROL_NOTE, HTTP_NOTE])}
+MASK_NOTE = ('For web observations, screenshot_masks identifies sensitive controls and rectangles '
+             'the runner covers with magenta (#FF00FF) in screenshots. These recorded masks are '
+             'capture redactions, not website overlays or usability defects. Their underlying '
+             'appearance cannot be judged from the image; use the control evidence for labels '
+             'and availability. This does not explain unrecorded overlays elsewhere on a page.')
+NOTES = {'action': ' '.join([ACTION_NOTE, CONTROL_NOTE, HTTP_NOTE, MASK_NOTE]),
+         'review': ' '.join([REVIEW_NOTE, CONTROL_NOTE, HTTP_NOTE, MASK_NOTE]),
+         'verify': ' '.join([REVIEW_NOTE, CONTROL_NOTE, HTTP_NOTE, MASK_NOTE])}
 OUTCOME_RULE = ('Finish with outcome success when the task is done, or when the question the mission asks is answered by what was observed — '
                 'including the answer that the website does not offer something or requires an account; put that answer in reason. '
                 'Finish blocked only when the policy, missing credentials, a host outside the allowed list or a website failure '
@@ -136,14 +141,45 @@ def _problems(observation):
     return problems
 
 
+# Structured data a goal may be asked about; a page with a large graph is cut, and says so.
+HEAD_JSONLD_CHARS = 3000
+
+
+def prompt_head(metadata):
+    """The page's description, canonical address and JSON-LD, compacted, for the action worker."""
+    metadata = metadata or {}
+    head = {k: metadata[k] for k in ('description', 'canonical') if metadata.get(k)}
+    blocks, left = [], HEAD_JSONLD_CHARS
+    raw = metadata.get('jsonld') or []
+    for index, text in enumerate(raw):
+        try:
+            text = json.dumps(json.loads(text) if isinstance(text, str) else text,
+                              ensure_ascii=False, separators=(',', ':'))
+        except (TypeError, ValueError):
+            text = 'unparsed: ' + ' '.join(str(text).split())
+        if len(text) > left:
+            head['jsonld_omitted'] = len(raw) - index
+            if left > 200:
+                blocks.append(text[:left] + '…')
+            break
+        blocks.append(text)
+        left -= len(text)
+    if blocks:
+        head['jsonld'] = blocks
+    return head
+
+
 def prompt_observation(observation, purpose):
     """One observation reduced to what `purpose` ('action', 'review' or 'verify') can use."""
     if purpose == 'action':
         item = {k: observation[k] for k in ('id', 'url', 'title', 'lang', 'dir', 'text',
-                                            'visual_changed', 'viewport') if k in observation}
+                                            'visual_changed', 'viewport', 'screenshot_masks') if k in observation}
         headings = (observation.get('metadata') or {}).get('headings')
         if headings:
             item['headings'] = headings
+        head = prompt_head(observation.get('metadata'))
+        if head:
+            item['head'] = head
         item['controls'] = prompt_controls(observation.get('controls'))
         problems = _problems(observation)
         if problems:
@@ -182,6 +218,30 @@ def prompt_actions(actions):
     keep = ('type', 'target', 'value', 'reason', 'step', 'status', 'error',
             'evidence_before', 'evidence_after', 'state_changed')
     return [{k: a[k] for k in keep if k in a} for a in actions or []]
+
+
+EARLIER_TEXT_CHARS = 2000
+EARLIER_NOTE = ('earlier holds up to three observations taken just before this one in the same session, each with its '
+                'text cut to the first 2000 characters, and the actions that led from them to it. Use them as context '
+                'only, for example which account the page showed as signed in. A configured credential, an HTTP 200 or '
+                'a denied page alone does not establish who was signed in; when the earlier evidence does not show it, '
+                'keep that uncertainty. ')
+
+
+def prompt_earlier(observations, actions, evidence_id, count=3):
+    """The observations just before evidence_id and the actions that led from them to it, for the critic."""
+    ids = [o.get('id') for o in observations or []]
+    if evidence_id not in ids:
+        return {}
+    at = ids.index(evidence_id)
+    before = observations[max(0, at - count):at]
+    if not before:
+        return {}
+    pages = [{k: (o[k][:EARLIER_TEXT_CHARS] if k == 'text' else o[k]) for k in ('id', 'url', 'title', 'text') if o.get(k)}
+             for o in before]
+    reached = set(ids[at - len(before) + 1:at + 1])
+    steps = [a for a in prompt_actions(actions) if a.get('evidence_after') in reached]
+    return {'observations': pages, 'actions': steps}
 
 
 def prompt_finding(finding):

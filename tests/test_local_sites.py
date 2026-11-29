@@ -174,3 +174,69 @@ def test_an_unapproved_local_target_is_refused_before_a_browser_starts(approval)
     # The shipped demo and a name that does not resolve are left to the runtime guard.
     assert asyncio.run(unapproved_local({'url': 'http://127.0.0.1:8741/demo/', 'allowed_domains': []})) == ''
     assert asyncio.run(unapproved_local({'url': 'http://pex-nowhere.invalid/', 'allowed_domains': []})) == ''
+
+
+def test_an_approved_hostname_is_held_to_the_address_it_was_checked_at(tmp_path, monkeypatch, approval):
+    from engine import runner as runtime
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><html lang="en"><title>Pinned site</title><main><h1>Pinned</h1></main></html>')
+
+        def log_message(self, *args):
+            pass
+
+    site = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    # .test never resolves in public DNS, so Chromium can reach this name only through the pin.
+    url = f'http://pex-pinned.test:{site.server_port}/'
+    approval.write_text(json.dumps([url.rstrip('/')]))
+    answers = []
+
+    async def rebinding(host, port):
+        # The first answer is the one checked; any later one points at another private network.
+        answers.append(host)
+        return ['127.0.0.1'] if len(answers) == 1 else ['192.168.1.10']
+
+    saved = []
+
+    async def write(kind, value):
+        saved.append(copy.deepcopy(value))
+        return value
+
+    def run(id, network=None, **fields):
+        mission = Mission(name='Pinned local site', url=url, goal='Inspect the pinned page', mode='audit',
+                          provider='none', max_seconds=60, pillars=['functionality'], **fields).model_dump()
+        record = dict(id=id, mission_id=id, mission=mission, status='queued',
+                      network_snapshot=network or NetworkProfile(name='Baseline').model_dump(), observations=[], actions=[],
+                      events=[], findings=[], http=[], console=[], coverage={}, ai_calls=0, ai_usage=[],
+                      ai_totals={}, replay_of='', baseline_id='')
+        monkeypatch.setattr(runtime, 'read', AsyncMock(return_value=record))
+        asyncio.run(runtime.Runner().execute(id))
+        return saved[-1]
+
+    monkeypatch.setattr(runtime, 'DATA', tmp_path)
+    (tmp_path / 'artifacts').mkdir()
+    monkeypatch.setattr(runtime, 'ARTIFACTS', tmp_path / 'artifacts')
+    monkeypatch.setattr(runtime, 'write', write)
+    monkeypatch.setattr(runtime, 'addresses', rebinding)
+    monkeypatch.setattr(runtime.hub, 'enabled', lambda: False)
+    try:
+        pinned = run('pinned')
+        assert pinned['status'] == 'completed', pinned.get('error')
+        assert any(o['title'] == 'Pinned site' for o in pinned['observations']) and '/' in requests
+        # Resolved once, at the start; the rebinding answer was never asked for, let alone used.
+        assert answers == ['pex-pinned.test'] and not pinned.get('blocked_request_log')
+        # A browser elsewhere, or one behind a proxy, would open its own loopback instead of this Mac's.
+        remote = run('remote', network=NetworkProfile(name='Linux', backend='netem').model_dump())
+        assert remote['status'] == 'blocked' and 'connects directly' in remote['error']
+        firefox = run('firefox', browser='firefox')
+        assert firefox['status'] == 'blocked' and 'only in Chromium' in firefox['error']
+    finally:
+        site.shutdown()
+        site.server_close()

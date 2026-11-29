@@ -117,18 +117,21 @@ def judged(outcome,reason,action,expect):
     """A finished goal whose page falls short of its expectation was reached, but did not pass."""
     if expect and outcome=='success' and action.get('expectation_met') is not True:return 'unmet','Expectation not met: '+reason
     return outcome,reason
+async def addresses(host,port):
+    """Every address host resolves to on this machine, as the route guard and the local-site pin read it."""
+    return [a[4][0] for a in await asyncio.get_running_loop().getaddrinfo(host,port,type=socket.SOCK_STREAM)]
 async def unapproved_local(mission):
     """Why a website mission's own address cannot be opened here, said before a browser starts.
     '' when it can, or when the name does not resolve now: the route guard still decides at run time."""
     target=origin(mission.get('url',''))
     if not target:return ''
-    try:found=await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(target[1],target[2],type=socket.SOCK_STREAM),5)
+    try:found=await asyncio.wait_for(addresses(target[1],target[2]),5)
     except Exception:return ''
-    if network_allowed(mission['url'],mission,[a[4][0] for a in found]):return ''
+    if network_allowed(mission['url'],mission,found):return ''
     scheme,host,port=target
     name=f"{scheme}://{'['+host+']' if ':' in host else host}"+('' if port==(443 if scheme=='https' else 80) else f':{port}')
     if port in policy.CONSOLE_PORTS:return f'{name} is this console\'s own port, which is never tested'
-    if not all(ipaddress.ip_address(a[4][0].split('%')[0]).is_loopback for a in found):
+    if not all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in found):
         return f'{name} resolves to a private network address. Only a loopback test origin can be approved, in {policy.LOCAL_SITES}'
     return f'{name} is a local site that is not approved on this machine. Add "{name}" to {policy.LOCAL_SITES} and start the run again'
 
@@ -465,6 +468,20 @@ class Runner:
             profile=r.get('network_snapshot') or await read('network',m['network'])
             if not profile:raise StopRun('Network profile does not exist')
             remote=profile['backend']=='netem'
+            # An approved local site is this machine's own: only a browser started here that connects
+            # directly reaches it, and a hostname is held to the address the guard checked.
+            pinned={}
+            if policy.approved_local_site(m['url'],m):
+                if remote or m['egress_id'] or r.get('routes'):raise StopRun('An approved local site is reached only by a browser on this machine that connects directly. Choose a network profile without a Linux netem runner, and no egress route.')
+                host,port=origin(m['url'])[1:]
+                try:ipaddress.ip_address(host)
+                except ValueError:
+                    if host!='localhost':
+                        if m['browser']!='chromium':raise StopRun('An approved local hostname is held to the address it was checked at only in Chromium')
+                        try:found=await asyncio.wait_for(addresses(host,port),5)
+                        except Exception:raise StopRun(f'{host} does not resolve on this machine')
+                        if not network_allowed(m['url'],m,found):raise StopRun(f'{host} no longer resolves only to this machine')
+                        pinned[host]=found[:1]
             if remote and not (await netem.status()).get('ok'):raise StopRun('Linux netem runner is not available. Start it from the deployment guide.')
             if not remote and any(profile.get(k,0) for k in ('jitter_ms','loss_pct','reorder_pct','duplicate_pct')):raise StopRun('Browser throttling cannot apply packet loss or jitter. Select a Linux netem runner.')
             if m['browser']!='chromium' and (profile['down_mbps'] or (not remote and (profile['latency_ms'] or profile['up_mbps']))):raise StopRun('This impairment profile requires Chromium. Firefox/WebKit support baseline and offline runs.')
@@ -477,7 +494,10 @@ class Runner:
             if remote:
                 connection=await netem.start({**profile,'down_mbps':0,'offline':False},m['browser'],m['max_seconds'])
                 browser=await getattr(pw,m['browser']).connect(connection['endpoint'])
-            else:browser=await getattr(pw,m['browser']).launch(headless=True)
+            else:
+                # The browser connects to the address the guard checked, whatever the name answers later.
+                pin=[f'--host-resolver-rules=MAP {h} {f"[{a[0]}]" if ":" in a[0] else a[0]}' for h,a in pinned.items()]
+                browser=await getattr(pw,m['browser']).launch(headless=True,args=pin)
             size=viewport_of(m['viewport'])
             options={'viewport':size,'locale':m['locale'],'service_workers':'block','accept_downloads':False,'record_video_dir':str(folder/'video'),'record_video_size':size}
             if m.get('color_scheme'):options['color_scheme']=m['color_scheme']
@@ -500,7 +520,7 @@ class Runner:
             context=await browser.new_context(**options)
             await context.tracing.start(screenshots=True,snapshots=True,sources=False)
             await context.add_init_script(path=str(ROOT/'engine/collect.js'))
-            resolved={}
+            resolved=dict(pinned)
             async def route_guard(route):
                 req=route.request;u=urlsplit(req.url)
                 if u.scheme not in ('http','https'):return await route.continue_()
@@ -508,8 +528,7 @@ class Runner:
                 host=u.hostname or ''
                 if host not in resolved:
                     try:
-                        addresses=await asyncio.get_running_loop().getaddrinfo(host,u.port or (443 if u.scheme=='https' else 80),type=socket.SOCK_STREAM)
-                        resolved[host]=[a[4][0] for a in addresses]
+                        resolved[host]=await addresses(host,u.port or (443 if u.scheme=='https' else 80))
                     except Exception:return await route.abort('namenotresolved')
                 reason=''
                 if not network_allowed(req.url,m,resolved[host]):

@@ -247,6 +247,13 @@ network address or the console's own port is refused with the reason it can
 never be approved. A blocked request is recorded with its reason and leaves
 coverage incomplete.
 
+An approved site is reached only by a browser on this Mac that connects
+directly: a run with a Linux netem profile or an egress route is refused. An
+approved hostname such as `shop-test.local` is resolved once when the run
+starts, and Chromium is held to that checked loopback address for the whole run,
+so a changed DNS answer cannot redirect it. Firefox and WebKit can open an
+approved `localhost` or loopback-address origin, but not an approved hostname.
+
 This file is local configuration and is never part of a shared mission or
 workspace. Approval does not change visibility: choose **Only on this Mac** for
 the target, missions and runs to keep evidence private. It does not relax the

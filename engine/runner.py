@@ -105,11 +105,15 @@ SLOW_PAGE_MS=45000
 ASK_SECONDS=300
 # What the policy sees of a control at the moment it is actuated, not as it was observed.
 async def started(page,click):
-    """Click without waiting for the page it opens, then wait at most a second for that page's request to
-    leave: the next move then interrupts a load in flight, however slowly the server answers. True if it left."""
+    """Click without waiting for what it starts, then wait at most a second for its first request to leave, a
+    page or the page's own fetch: the next move then interrupts that load in flight, however slowly the server
+    answers. True if it left."""
+    def sent(q):
+        try:return q.frame==page.main_frame and (q.is_navigation_request() or q.resource_type in ('fetch','xhr'))
+        except Exception:return False  # a service worker's request has no frame
     clicked=False
     try:
-        async with page.expect_request(lambda q:q.is_navigation_request() and q.frame==page.main_frame,timeout=1000):
+        async with page.expect_request(sent,timeout=1000):
             await click;clicked=True
     except Exception:
         if not clicked:raise
@@ -169,8 +173,8 @@ def judged(outcome,reason,action,expect):
         if verdict!='met':return 'unmet','Expectation not met: '+reason
     return outcome,reason
 def aftermath(r):
-    """The page after each of the last two mistakes a burst made."""
-    return set([a['evidence_after'] for a in r['actions'] if a.get('burst') and a.get('evidence_after')][-2:])
+    """The page after each of the last two bursts, including one whose first move failed part way."""
+    return set([a['evidence_after'] for a in r['actions'] if a.get('type')=='burst' and a.get('evidence_after')][-2:])
 def review_observations(r):
     """The last four observations, and the page after each of the last two mistakes a burst made: its
     aftermath is the evidence even when the journey went on past it. The raw record keeps every observation."""

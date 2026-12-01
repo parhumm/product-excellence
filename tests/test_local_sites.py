@@ -76,6 +76,14 @@ def test_a_second_approved_loopback_origin_serves_an_approved_local_mission(appr
     assert policy.credential_origin('https://www.shop.example/login', rival)
     assert not policy.credential_origin('https://rival.example/login', rival)
     assert not policy.mutation_allowed('POST', 'https://rival.example/login', rival)
+    # On a local site another scheme is another service, even where it passes the navigation checks.
+    approval.write_text(json.dumps(['http://localhost']))
+    demo = {'url': 'http://localhost/demo', 'allowed_domains': [], 'login_identifier': 'tester@example.test'}
+    assert policy.allowed_url('https://localhost/demo', demo)
+    assert policy.credential_origin('http://localhost/demo/login', demo)
+    assert not policy.credential_origin('https://localhost/demo', demo)
+    built_in = {'url': 'http://127.0.0.1:8085/demo', 'allowed_domains': [], 'login_identifier': 'tester@example.test'}
+    assert not policy.credential_origin('https://127.0.0.1:8085/demo', built_in)
     # The same holds for a mission on an approved hostname.
     named = {'url': 'http://shop-test.local/', 'allowed_domains': []}
     approval.write_text(json.dumps(['http://shop-test.local', 'http://localhost:8085', 'http://other.local',

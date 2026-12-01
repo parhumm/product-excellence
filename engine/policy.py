@@ -135,10 +135,11 @@ def allowed_url(url, mission):
 
 def credential_origin(url, mission):
     """Where the stored sign-in password may be typed: a page on the mission's own domains, never a
-    competitor's, and on an approved local site only its own origin, not another approved port that serves it."""
-    target=origin(url)
+    competitor's, and on a local site only the mission's own origin: another scheme or port there is another service."""
+    target,home=origin(url),origin(mission.get('url',''))
     if not target or target[1] not in own_hosts(mission):return False
-    return target==origin(mission.get('url','')) or not approved_local_site(url,mission)
+    local=not home or loopback_name(home[1]) or loopback_name(target[1]) or approved_local_site(mission['url'],mission)
+    return target==home or not local
 
 def mutation_allowed(method, url, mission, operator_supplied=False):
     # A journey operates the website the way a person would, so the website's own form

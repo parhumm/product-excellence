@@ -365,7 +365,7 @@ def test_click_back_interrupts_a_load_still_in_flight():
    hits.append(self.path)
    if self.path=='/slow':time.sleep(3)
    self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
-   self.wfile.write(b'<a id=go href=/slow>Go</a>')
+   self.wfile.write(b'<a id=go href=/slow>Go</a><button id=fetch onclick="fetch(\'/slow\')">Load</button>')
  server=ThreadingHTTPServer(('127.0.0.1',0),Slow);threading.Thread(target=server.serve_forever,daemon=True).start()
  base=f'http://127.0.0.1:{server.server_port}'
  async def go():
@@ -374,15 +374,23 @@ def test_click_back_interrupts_a_load_still_in_flight():
    await page.goto(base+'/before');await page.goto(base+'/')
    trail=await runner.burst(page,page.locator('#go'),{'type':'burst','value':'click-back'},{**M,'mode':'journey'})
    await page.wait_for_load_state('networkidle',timeout=6000)  # as the runner does after every action
-   url=page.url;await browser.close();return trail,url
- try:trail,url=asyncio.run(go())
+   url=page.url
+   # A click that starts only the page's own fetch is cut off as soon as that request leaves, not after a second.
+   await page.goto(base+'/')
+   fetched=await runner.burst(page,page.locator('#fetch'),{'type':'burst','value':'click-back'},{**M,'mode':'journey'})
+   await browser.close();return trail,url,fetched
+ try:trail,url,fetched=asyncio.run(go())
  finally:server.shutdown()
  assert [(t['move'],t['result']) for t in trail]==[('click','done'),('back','done')]
  assert '/slow' in hits and url==base+'/before' and trail[-1]['at_ms']<2500
+ assert [(t['move'],t['result']) for t in fetched]==[('click','done'),('back','done')] and fetched[-1]['at_ms']<900
 
 def test_the_review_sees_the_page_after_a_mistake_as_well_as_the_last_four():
  from engine.runner import review_observations
  obs=[{'id':f'step-{i:03d}'} for i in range(10)]
  acts=[{'type':'burst','burst':[{'move':'double-click'}],'evidence_after':'step-002'},{'type':'click','evidence_after':'step-004'}]
  assert [o['id'] for o in review_observations({'observations':obs,'actions':acts})]==['step-002','step-006','step-007','step-008','step-009']
+ # A burst whose first move failed has no trail, but the page after it is kept as well.
+ failed=[{'type':'burst','status':'failed','evidence_after':'step-001'}]+acts
+ assert [o['id'] for o in review_observations({'observations':obs,'actions':failed})]==['step-001','step-002','step-006','step-007','step-008','step-009']
  assert len(review_observations({'observations':obs,'actions':[]}))==4

@@ -326,10 +326,11 @@ class Scenario:
                                                      refresh=self.stale,expect=step.get('expect',''))
             self.stale=False
             result['evidence']=evidence;result['reason']=reason
-            if step.get('expect'):result.update(expect=step['expect'],expectation='met' if outcome=='success' else 'unmet' if outcome=='unmet' else '')
-            result['status']='passed' if outcome=='success' else 'failed'
+            if step.get('expect'):result.update(expect=step['expect'],expectation={'success':'met'}.get(outcome,outcome if outcome in ('unmet','not_established') else ''))
+            # An expectation the evidence could not show either way is a gap in what the scenario established, not a failure.
+            result['status']='passed' if outcome=='success' else 'unavailable' if outcome=='not_established' else 'failed'
             # A page short of its expectation was still reached, so the steps after it still run.
-            if outcome not in ('success','unmet'):self.stopped=self.cause(result,'did not reach its outcome')
+            if outcome not in ('success','unmet','not_established'):self.stopped=self.cause(result,'did not reach its outcome')
             return
         if kind=='manual':
             if not self.pause:raise ScenarioError('Operator continuation is not configured on this console')

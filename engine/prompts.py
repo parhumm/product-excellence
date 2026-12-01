@@ -57,8 +57,11 @@ ACTION_NOTE = ('Each observation carries the page state and its controls. proble
 REVIEW_NOTE = ('Observations keep their full text, metadata, metrics, accessibility counts, '
                'console and video evidence. A metric that is null was not measurable, which '
                'is different from a measured zero. Timestamps and artifact paths are omitted. '
-               'A console event keeps its source location; its stack trace and page URL stay in '
-               'stored evidence and in the finding that reports it.')
+               'A console event keeps its source location; its stack trace stays in stored evidence '
+               'and in the finding that reports it. A console event carries page_url only when it was '
+               'raised on a different page than the observation url, usually the page being left: '
+               'attribute it to that page and that navigation, not to the observed page, unless a '
+               'failed response or the observed page itself shows the same failure.')
 MASK_NOTE = ('For web observations, screenshot_masks identifies sensitive controls and rectangles '
              'the runner covers with magenta (#FF00FF) in screenshots. These recorded masks are '
              'capture redactions, not website overlays or usability defects. Their underlying '
@@ -71,6 +74,19 @@ OUTCOME_RULE = ('Finish with outcome success when the task is done, or when the 
                 'including the answer that the website does not offer something or requires an account; put that answer in reason. '
                 'Finish blocked only when the policy, missing credentials, a host outside the allowed list or a website failure '
                 'stopped the mission before it could be answered. ')
+# A requirement is cited with its criterion, level and exceptions; a comfort improvement is never its failure.
+STANDARDS_RULE = ('Cite an accessibility requirement by its criterion and level, and judge it with its exceptions. Target size: '
+                  'WCAG 2.2 SC 2.5.8 (AA) asks for 24 by 24 CSS pixels, or spacing such that a 24 pixel circle centred on each '
+                  'smaller target meets no other target or circle; a link inside a sentence or block of text, a size the browser '
+                  'sets, an equivalent control that passes and an essential presentation are exempt. 44 by 44 is SC 2.5.5 (AAA): '
+                  'offer it only as an optional opportunity, never as a defect. Quote the measured box. When a claim rests on a '
+                  'product rule the evidence does not establish, report an observation that asks what the product should do, '
+                  'not a defect. ')
+# What a run did not establish is reported as such, never as working or failing.
+UNVERIFIED_RULE = ('unverified lists, in up to five short items, what the goal or the selected pillars called for that this '
+                   'evidence does not establish: a state never reached, a control or tooltip never opened, a locale, role or '
+                   'device the run did not use. It is empty when there is nothing to list. Never describe an unverified item '
+                   'as working or as failing. ')
 EMPTY = ('', False, [], {})
 
 
@@ -82,7 +98,7 @@ DROP_METRICS = ('supported', 'inp_note')
 DROP_OBSERVATION = ('screenshot', 'dom', 'at')
 DROP_FINDING = ('id', 'run_id', 'fingerprint', 'confidence', 'status', 'owner',
                 'verifier_status', 'source')
-DROP_CONSOLE = ('at', 'stack', 'page_url')
+DROP_CONSOLE = ('at', 'stack')
 
 
 def prompt_note(purpose):
@@ -126,8 +142,9 @@ def prompt_http(events):
 
 
 def _problems(observation):
-    console = [str(e.get('message', ''))[:200] for e in observation.get('console_events') or []
-               if e.get('kind') in ('pageerror', 'error')]
+    here = observation.get('url')
+    console = [str(e.get('message', ''))[:200] + (f" (raised on {e['page_url']})" if e.get('page_url') not in (None, here) else '')
+               for e in observation.get('console_events') or [] if e.get('kind') in ('pageerror', 'error')]
     failed = [{'url': e.get('url'), 'status': e.get('status')} for e in observation.get('http_events') or []
               if isinstance(e.get('status'), int) and e['status'] >= 400]
     blocked = [f"{e.get('method')} {e.get('url')}" for e in observation.get('blocked_requests') or []]
@@ -193,7 +210,10 @@ def prompt_observation(observation, purpose):
     if 'http_events' in item:
         item['http_events'] = prompt_http(item['http_events'])
     if 'console_events' in item:
-        item['console_events'] = [{k: v for k, v in e.items() if k not in DROP_CONSOLE} for e in item['console_events']]
+        # The page an event was raised on is said only when it is not the observed page: the page being left.
+        here = observation.get('url')
+        item['console_events'] = [{k: v for k, v in e.items() if k not in DROP_CONSOLE and not (k == 'page_url' and v == here)}
+                                  for e in item['console_events']]
     return item
 
 
@@ -216,7 +236,7 @@ def prompt_findings(findings):
 def prompt_actions(actions):
     """Action history without timestamps and the model's own outcome label."""
     keep = ('type', 'target', 'value', 'reason', 'step', 'status', 'error',
-            'evidence_before', 'evidence_after', 'state_changed', 'scrolled')
+            'evidence_before', 'evidence_after', 'state_changed', 'scrolled', 'burst')
     return [{k: a[k] for k in keep if k in a} for a in actions or []]
 
 

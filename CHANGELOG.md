@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **The summary follows the critics.** When a critic rejects a finding, the AI
+  summary is written again from the critics' decisions, so it never advises
+  fixing a rejected claim. A summary that no longer matches those decisions is
+  set aside for the deterministic one, which says why.
+- **Not verified in this run.** The review lists what the goal or pillars called
+  for that the evidence does not establish. A scenario `expect` the page cannot
+  show either way is a coverage gap, not a failure.
+- **Accessibility claims cite their criterion.** Reviewer and critic judge target
+  size by WCAG 2.2 SC 2.5.8 (AA) and its exceptions; 44 by 44 is an optional
+  AAA opportunity. The review packet carries the mission's locale.
+- **A console error from the page being left keeps that page.** The review sees
+  its page URL when it differs from the observed page.
+- **Visitor mistakes as an action.** `burst` double-clicks a control, clicks and
+  goes back or reloads at once, or goes back and forward at once, recording each
+  move and its timing.
+
 - **A local app can load from a second approved port.** When the mission's own
   local origin is approved, another approved `localhost` or loopback-address
   origin serves it too, such as an API that serves images or data on its own

@@ -120,21 +120,23 @@ def test_runner_scrubs_observations_before_prompts_and_persistence(tmp_path, mon
     assert all(json.dumps(secret)[1:-1] not in json.dumps(record) for record in saved)
 
 
-def test_budget_stop_still_spends_one_call_on_the_review(tmp_path, monkeypatch):
-    """A journey that ends at its AI-call budget still gets its review, so the report is complete."""
+def review_run(tmp_path, monkeypatch, answer, ai_budget=1):
+    """Run one web journey to its review and hand back the last saved record.
+
+    `answer(prompt)` plays the AI worker for every call after the first action, which is a wait."""
     from unittest.mock import Mock
     runtime = importlib.import_module('engine.runner')
     artifacts = tmp_path / 'artifacts'
     artifacts.mkdir()
     mission = Mission(name='Fixture', url='https://example.com', goal='Buy nothing',
                       browser='firefox', mode='journey', provider='codex',
-                      ai_budget=1, max_steps=3).model_dump()
+                      ai_budget=ai_budget, max_steps=3).model_dump()
     run = {'id': 'run-test', 'mission_id': 'mission-test', 'mission': mission,
            'status': 'queued', 'network_snapshot': NetworkProfile(name='Baseline').model_dump(),
            'observations': [], 'actions': [], 'events': [], 'findings': [], 'http': [],
            'console': [], 'coverage': {}, 'ai_calls': 0, 'ai_usage': [], 'ai_totals': {},
            'replay_of': '', 'baseline_id': ''}
-    saved, purposes = [], []
+    saved = []
 
     async def write(kind, record):
         saved.append(copy.deepcopy(record))
@@ -157,12 +159,12 @@ def test_budget_stop_still_spends_one_call_on_the_review(tmp_path, monkeypatch):
 
     async def ai_call(provider, prompt, schema, *args, **kwargs):
         if 'Choose ONE legitimate next browser action' in prompt:
-            purposes.append('action')
             return ({'type': 'wait', 'target': '', 'value': '', 'reason': 'Let the page settle',
                      'outcome': 'continue'}, runtime.ai.usage_record(provider, '', '', 'low'))
-        purposes.append('review')
-        return ({'findings': [], 'executive_summary': {'headline': 'Reviewed', 'summary': 'All of it.',
-                 'next_steps': ['Continue the run.']}}, runtime.ai.usage_record(provider, '', '', 'low'))
+        if 'No further actions are permitted' in prompt:
+            return ({'type': 'finish', 'target': '', 'value': '', 'options': [], 'reason': 'The shop page is shown',
+                     'outcome': 'success'}, runtime.ai.usage_record(provider, '', '', 'low'))
+        return answer(prompt), runtime.ai.usage_record(provider, '', '', 'low')
 
     page = SimpleNamespace(url='https://example.com', video=None, set_default_timeout=Mock(),
         set_default_navigation_timeout=Mock(), on=Mock(), goto=goto, wait_for_load_state=AsyncMock(),
@@ -181,8 +183,16 @@ def test_budget_stop_still_spends_one_call_on_the_review(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, 'async_playwright', lambda: SimpleNamespace(start=AsyncMock(return_value=pw)))
     monkeypatch.setattr(runtime.ai, 'call', ai_call)
     asyncio.run(runtime.Runner().execute('run-test'))
-    final = saved[-1]
-    assert purposes == ['action', 'review']
+    return saved[-1]
+
+
+SUMMARY = {'headline': 'Reviewed', 'summary': 'All of it.', 'next_steps': ['Continue the run.'], 'unverified': []}
+
+
+def test_budget_stop_still_spends_one_call_on_the_review(tmp_path, monkeypatch):
+    """A journey that ends at its AI-call budget still gets its review, so the report is complete."""
+    final = review_run(tmp_path, monkeypatch, lambda prompt: {'findings': [], 'executive_summary': SUMMARY})
+    assert [u['purpose'] for u in final['ai_usage']] == ['action', 'review']
     assert final['mission_outcome'] == 'budget_stop'
     assert final['ai_calls'] == 2 and final['mission']['ai_budget'] == 1
     assert final['ai_evaluation_completed'] and not final.get('evaluation_error')
@@ -190,6 +200,66 @@ def test_budget_stop_still_spends_one_call_on_the_review(tmp_path, monkeypatch):
     assert final['ai_summary']['headline'] == 'Reviewed'
     # Every observation says which visit recorded it, so a continuation reads as a later part.
     assert {o['part'] for o in final['observations']} == {1}
+
+
+def critic_run(tmp_path, monkeypatch, verdict, fail_rewrite=False):
+    """A review with one finding that a critic then judges; the narrative before the critic advises fixing it."""
+    finding = {'title': 'Checkout button looks disabled', 'pillar': 'ux_ui', 'classification': 'defect', 'severity': 'P2',
+               'observed': 'Grey button', 'expected': 'An enabled look', 'recommendation': 'Restyle the button',
+               'evidence_id': 'step-000', 'issue_key': 'disabled-look'}
+    prompts = []
+
+    def answer(prompt):
+        prompts.append(prompt)
+        if 'Review these browser observations' in prompt:
+            return {'findings': [finding], 'executive_summary': {**SUMMARY, 'headline': 'Restyle the checkout button',
+                    'next_steps': ['Restyle the checkout button'], 'unverified': ['The cart was never filled']}}
+        if 'Challenge this finding' in prompt:
+            return {'status': verdict, 'reason': 'The button is enabled; grey is the brand colour'}
+        if fail_rewrite:
+            raise RuntimeError('worker unavailable')
+        return {**SUMMARY, 'headline': 'Checkout works as intended', 'next_steps': ['Nothing to fix'], 'unverified': ['The cart was never filled']}
+    return review_run(tmp_path, monkeypatch, answer, ai_budget=6), prompts
+
+
+def test_a_rejected_finding_gets_a_narrative_written_after_the_critic(tmp_path, monkeypatch):
+    from engine.outcomes import executive_summary
+    final, prompts = critic_run(tmp_path, monkeypatch, 'REJECTED')
+    rejected = [f['id'] for f in final['findings'] if f['verifier_status'] == 'REJECTED']
+    assert rejected and final['ai_summary']['rejected'] == rejected
+    assert final['ai_summary']['headline'] == 'Checkout works as intended'
+    rewrite = prompts[-1]
+    assert 'Write the executive summary' in rewrite and 'REJECTED' in rewrite and 'Restyle the checkout button' in rewrite
+    assert final['ai_usage'][-1]['purpose'] == 'judgment' and final['ai_calls'] <= final['mission']['ai_budget'] + 1
+    told = executive_summary(final)
+    assert told['source'].startswith('AI narrative') and told['next_steps'] == ['Nothing to fix']
+    assert told['unverified'] == ['The cart was never filled']
+    # A later change of verdict sets the narrative aside rather than letting it advise on stale decisions.
+    for f in final['findings']:
+        f['verifier_status'] = 'PROBABLE'
+    later = executive_summary(final)
+    assert 'set aside' in later['source'] and later['headline'] != 'Checkout works as intended'
+    assert later['unverified'] == ['The cart was never filled']
+
+
+def test_a_confirmed_finding_keeps_the_first_narrative_without_another_call(tmp_path, monkeypatch):
+    final, prompts = critic_run(tmp_path, monkeypatch, 'PROBABLE')
+    assert not [p for p in prompts if 'Write the executive summary' in p]
+    assert final['ai_summary']['headline'] == 'Restyle the checkout button' and final['ai_summary']['rejected'] == []
+    # Reviewer and critic judge an accessibility claim by the same criterion, level and exceptions.
+    review = next(p for p in prompts if 'Review these browser observations' in p)
+    critic = next(p for p in prompts if 'Challenge this finding' in p)
+    assert 'SC 2.5.8 (AA)' in review and 'SC 2.5.8 (AA)' in critic and 'unverified lists' in review
+    assert '"locale":"fa-IR"' in review.replace(' ', '')
+
+
+def test_a_narrative_that_cannot_be_rewritten_is_set_aside(tmp_path, monkeypatch):
+    from engine.outcomes import executive_summary
+    final, _ = critic_run(tmp_path, monkeypatch, 'REJECTED', fail_rewrite=True)
+    assert final['ai_summary']['headline'] == 'Restyle the checkout button'
+    told = executive_summary(final)
+    assert 'set aside' in told['source'] and 'Restyle the checkout button' not in told['next_steps']
+    assert any('could not be rewritten' in e['message'] for e in final['events'])
 
 
 def web_pause_journey(tmp_path, monkeypatch, planned, controls, release, mission_goal='Sign in with a code',

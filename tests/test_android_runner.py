@@ -470,8 +470,8 @@ async def test_an_android_goal_stopped_by_its_text_still_has_its_expectation_jud
     prompts=[]
     async def call(provider,prompt,schema,image=None,**_):
         prompts.append(prompt)
-        assert 'expectation_met' in schema['required']
-        return {'type':'finish','target':'','value':'','options':[],'outcome':'success','expectation_met':False,'reason':'No song title on the player'},ai.usage_record(provider,'','','low')
+        assert 'expectation' in schema['required']
+        return {'type':'finish','target':'','value':'','options':[],'outcome':'success','expectation':'unmet','reason':'No song title on the player'},ai.usage_record(provider,'','','low')
     monkeypatch.setattr(ai,'call',call)
     screen={'id':'step-001','text':'Now playing','controls':[]}
     outcome,reason,_,_=await runner_module.Runner()._ai_goal(run,None,tmp_path,screen,'Open the player',asyncio.get_running_loop().time()+60,until='Now playing',expect='A song title is shown')

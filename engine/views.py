@@ -92,7 +92,9 @@ def summary_lines(r):
     # A deterministic summary is already the fact list read as a sentence.
     if s['source'].startswith('AI'):lines+=['Recorded facts:']+['- '+f for f in s['facts']]
     if s['top_findings']:lines+=['Most severe open findings:']+[f"- {f['severity']} · {f['title']} ({f['pillar']}, evidence {f['evidence_id']})" for f in s['top_findings']]
-    lines+=['Next steps:']+[f'{i+1}. {step}' for i,step in enumerate(s['next_steps'])]+['Source: '+s['source']]
+    lines+=['Next steps:']+[f'{i+1}. {step}' for i,step in enumerate(s['next_steps'])]
+    if s.get('unverified'):lines+=['Not verified in this run (from the AI review):']+['- '+u for u in s['unverified']]
+    lines+=['Source: '+s['source']]
     return ['\n'.join(lines)]
 
 def benchmark_lines(r):

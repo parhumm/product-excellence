@@ -123,8 +123,9 @@ def allowed_url(url, mission):
     except ValueError:return False
     if u.scheme not in ('http','https') or not u.hostname or u.username or u.password: return False
     h=u.hostname.lower(); base=(urlsplit(mission['url']).hostname or '').lower()  # an Android mission may have no deep link
-    if h not in allowed_hosts(mission): return False
+    # An exact approval may name a second loopback origin under another hostname, such as 127.0.0.1 beside localhost.
     if approved_local_site(url,mission):return True
+    if h not in allowed_hosts(mission): return False
     if h in ('localhost','127.0.0.1','::1'):
         return base in ('localhost','127.0.0.1','::1') and port==urlsplit(mission['url']).port and (u.path=='/demo' or u.path.startswith('/demo/'))
     try:
@@ -141,9 +142,17 @@ def mutation_allowed(method, url, mission, operator_supplied=False):
     own=(mission.get('mode')=='journey' or bool(mission.get('login_identifier')) or operator_supplied)
     return own and allowed_url(url,mission)
 
+# Mistakes visitors make, each carried out as one action with no pause between its moves.
+BURSTS={'repeat-click':('double-click',),'click-back':('click','back'),'click-reload':('click','reload'),'back-forward':('back','forward')}
+
 def action_allowed(action, mission, target=None, controls=None):
     kind=action.get('type')
-    if kind not in ('click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish'): return False,'Unsupported action'
+    if kind not in ('click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish','burst'): return False,'Unsupported action'
+    if kind=='burst':
+        moves=BURSTS.get(action.get('value'))
+        if not moves:return False,'burst value must be one of '+', '.join(BURSTS)
+        if moves[0] not in ('click','double-click'):return True,''
+        kind='click'  # a burst that clicks is held to every click check
     if kind=='choose':
         # A choice is only a choice when the screen really offers several ways on, each one a
         # control the operator can be shown and the worker can then actuate.

@@ -39,7 +39,7 @@ import re
 import sys
 
 from . import report_benchmark as benchmark
-from .outcomes import to_act_on
+from .outcomes import current_narrative, to_act_on
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IMPACT = ('high', 'medium', 'low')
@@ -548,9 +548,9 @@ async def narrate(record, folder, provider, model, codex_account=''):
               'observations': prompts.prompt_observations(record.get('observations') or [], 'review'),
               'actions': prompts.prompt_actions(record.get('actions')),
               'findings': prompts.prompt_findings(actionable(record)),
-              'run_summary': record.get('ai_summary') or {},
+              'run_summary': current_narrative(record),
               'coverage': record.get('coverage') or {}}
-    prompt = BRIEF + '\n' + prompts.prompt_note('review') + '\n' + prompts.evidence_json(packet)
+    prompt = BRIEF + ' ' + prompts.STANDARDS_RULE + '\n' + prompts.prompt_note('review') + '\n' + prompts.evidence_json(packet)
     # A run step is capped at 240 s to keep the browser moving; this is one call a person is waiting on,
     # and a long run's evidence with six screens can take a worker several minutes to read.
     result, usage = await ai.call(provider, prompt, NARRATIVE_SCHEMA, images or None, timeout=600,
@@ -620,7 +620,7 @@ def main(argv=None):
     loaded = [(run_id, *load(run_id)) for run_id in args.run_ids]
     narrative = json.loads(pathlib.Path(args.narrative).read_text()) if args.narrative else {}
     first_id, record, folder = loaded[0]
-    narrative.setdefault('headline', (record.get('ai_summary') or {}).get('headline', ''))
+    narrative.setdefault('headline', current_narrative(record).get('headline', ''))
     out = pathlib.Path(args.out) if args.out else folder / 'report.html'
     modes = {(r.get('mission') or {}).get('mode') for _, r, _ in loaded}
     if modes == {'benchmark'}:

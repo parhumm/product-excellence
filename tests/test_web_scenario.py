@@ -197,8 +197,10 @@ def test_a_goal_after_an_operator_step_reads_the_page_as_it_is_now(tmp_path, mon
 def expectation_journey(tmp_path, monkeypatch, met, until=None, **extra):
     async def release(worker, waiting, saved):
         raise AssertionError('This scenario asks nobody for anything')
-    planned = [{'type': 'finish', 'target': '', 'value': '', 'options': [], 'outcome': 'success', 'expectation_met': met,
-                'reason': 'The account page shows ' + ('the plan name' if met else 'no plan at all')}]
+    verdict = met if isinstance(met, str) else 'met' if met else 'unmet'
+    planned = [{'type': 'finish', 'target': '', 'value': '', 'options': [], 'outcome': 'success', 'expectation': verdict,
+                'reason': {'met': 'The account page shows the plan name', 'unmet': 'The account page shows no plan at all',
+                           'not_established': 'The plan appears in a tooltip that never opened'}[verdict]}]
     return web_pause_journey(tmp_path, monkeypatch, planned, lambda value: [], release,
                              mission_goal='Check the account page', page_text={'value': 'Account'},
                              scenario=[{'goal': 'Open the account page', 'expect': 'The plan name is shown',
@@ -218,7 +220,7 @@ def test_a_goal_reached_short_of_its_expectation_fails_and_becomes_a_finding(tmp
     assert finding['expected'] == 'The plan name is shown' and finding['source'] == 'ai'
     assert finding['verifier_status'] == 'UNCONFIRMED' and finding['evidence_id'] in goal['evidence']
     action_prompt = next(p for p in out.prompts if 'Choose ONE legitimate next browser action' in p)
-    assert 'expectation_met' in action_prompt and 'The plan name is shown' in action_prompt
+    assert 'not_established' in action_prompt and 'The plan name is shown' in action_prompt
 
 
 def test_a_goal_that_meets_its_expectation_passes_and_the_page_options_reach_the_browser(tmp_path, monkeypatch):
@@ -227,6 +229,17 @@ def test_a_goal_that_meets_its_expectation_passes_and_the_page_options_reach_the
     assert not [f for f in out.run['findings'] if f['rule'].startswith('scenario-')]
     options = out.browser.new_context.await_args.kwargs
     assert options['viewport'] == {'width': 360, 'height': 800} and options['color_scheme'] == 'dark'
+
+
+def test_an_expectation_the_evidence_cannot_establish_is_a_gap_not_a_finding(tmp_path, monkeypatch):
+    out = expectation_journey(tmp_path, monkeypatch, met='not_established')
+    run = out.run
+    goal = run['scenario'][0]
+    # Neither working nor failing: no finding, and the step counts as missing evidence.
+    assert goal['status'] == 'unavailable' and goal['expectation'] == 'not_established'
+    assert goal['reason'].startswith('Expectation not established: ')
+    assert not [f for f in run['findings'] if f['rule'].startswith('scenario-')]
+    assert run['scenario'][1]['status'] == 'passed'
 
 
 def test_a_goal_stopped_early_by_its_text_still_has_its_expectation_judged(tmp_path, monkeypatch):

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.12.0 — 2026-12-01
 
 - **Text checks read long pages in full.** A `text`, `text_absent` or
   `text_match` fact reads up to 200,000 characters of the page or region, not

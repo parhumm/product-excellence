@@ -57,6 +57,13 @@ def test_a_second_approved_loopback_origin_serves_an_approved_local_mission(appr
     assert policy.network_allowed(api, m, ['127.0.0.1', '::1'])
     assert policy.network_allowed('http://127.0.0.1:9000/x', m, ['127.0.0.1'])
     assert policy.network_allowed('http://[::1]:9001/x', m, ['::1'])
+    # Navigation and the journey's own writes reach the same origins the network does, under any loopback name.
+    for other in ['http://127.0.0.1:9000/api', 'http://[::1]:9001/api']:
+        assert policy.allowed_url(other, m)
+        assert policy.mutation_allowed('POST', other, {**m, 'mode': 'journey'})
+        assert not policy.mutation_allowed('POST', other, {**m, 'mode': 'audit'})
+    assert not policy.allowed_url('http://127.0.0.1:9002/api', m)
+    assert not policy.allowed_url('http://other.local/', m)
     # The same holds for a mission on an approved hostname.
     named = {'url': 'http://shop-test.local/', 'allowed_domains': []}
     approval.write_text(json.dumps(['http://shop-test.local', 'http://localhost:8085', 'http://other.local',

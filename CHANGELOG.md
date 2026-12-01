@@ -21,7 +21,8 @@
 - **A local app can load from a second approved port.** When the mission's own
   local origin is approved, another approved `localhost` or loopback-address
   origin serves it too, such as an API that serves images or data on its own
-  port. A second approved hostname still does not, because only the mission's
+  port. Its requests, navigation and a journey's writes all reach that origin,
+  whichever loopback name it uses. A second approved hostname still does not, because only the mission's
   own hostname is held to the address it was checked at. A public mission never
   reaches an approved local origin, and console ports stay protected.
 - **A blocked request says why, by origin.** Each refusal names the origin and,

@@ -39,6 +39,7 @@ import re
 import sys
 
 from . import report_benchmark as benchmark
+from .outcomes import to_act_on
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 IMPACT = ('high', 'medium', 'low')
@@ -271,7 +272,9 @@ def facts(record):
     mission = record.get('mission') or {}
     android = record.get('platform') == 'android'
     counts = {}
-    for finding in actionable(record):
+    work = to_act_on(actionable(record))
+    notes = len(actionable(record)) - len(work)
+    for finding in work:
         counts[finding.get('severity', '?')] = counts.get(finding.get('severity', '?'), 0) + 1
     open_findings = ', '.join(f'{counts[k]} {k}' for k in sorted(counts))
     conditions = (android_conditions(record) if android else web_conditions(record)) + [
@@ -283,7 +286,7 @@ def facts(record):
         'android': android,
         'gate': record.get('gate') or 'none',
         'outcome': record.get('mission_outcome') or record.get('status') or '',
-        'open': open_findings or 'none recorded',
+        'open': (open_findings or 'none recorded') + (f"; {notes} informational note{'s' if notes > 1 else ''}" if notes else ''),
         'blocked': record.get('policy_blocked_requests') or 0,
         'minutes': round((record.get('duration_seconds') or 0) / 60, 1),
         'date': (record.get('created_at') or '')[:10],

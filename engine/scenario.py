@@ -4,7 +4,7 @@ Everything here is measurement: no AI, no storage and no release policy. The cal
 supplies the adapter, a goal callback, an operator pause callback and one absolute
 monotonic deadline that the whole run shares.
 """
-import asyncio, difflib, time
+import asyncio, json, sys, time
 from . import store
 from .contracts import EVENTS, ORACLES, WEB_ORACLES, one_operation
 from .policy import allowed_url
@@ -15,6 +15,10 @@ CADENCE=2
 GAP_TOLERANCE=6
 POLL=1
 VERDICT={True:'pass',False:'fail',None:'unavailable'}
+# A text_match pattern runs in a child process that is killed at the deadline: a regular expression
+# can backtrack for hours, and Python cannot interrupt one in progress.
+SEARCH="import json,re,sys\nq=json.load(sys.stdin)\nm=re.search(q['pattern'],q['text'])\nprint(json.dumps(m and [m.start(),m.end()]))"
+SEARCH_SECONDS=2
 
 class ScenarioError(Exception):
     """The step could not be carried out. That is an execution failure, not an app defect."""
@@ -86,6 +90,7 @@ def requested(step):
     scope=place(oracle.get('in'))
     fact={'text':lambda:'the screen shows '+quote(oracle['text'])+scope,
           'text_absent':lambda:quote(oracle['text_absent'])+' is not on the screen'+scope,
+          'text_match':lambda:'the screen shows text matching '+quote(oracle['text_match'])+scope,
           'title':title,'jsonld':jsonld,
           'meta':lambda:f"<meta {quote(oracle['meta']['name'])}> "+('contains '+quote(oracle['meta']['contains']) if oracle['meta'].get('contains') else 'is present'),
           'link':lambda:f"<link rel={quote(oracle['link']['rel'])}> "+('points to an address containing '+quote(oracle['link']['href_contains']) if oracle['link'].get('href_contains') else 'is present'),
@@ -128,15 +133,47 @@ async def posted(device,oracle):
             'matches':[n['key'] for n in mine]}
     return (bool(mine) if expected else not mine),detail
 
-def missing(wanted,haystack,scope):
+def extent(haystack,scope,cut):
+    """How much text a fact was read from, and where, including that a long page was not read to its end."""
+    where='text'+place(scope) if scope else 'page text'
+    if not cut:return f'{len(haystack)} characters of {where}'
+    total=f" of {cut['total']}" if cut.get('total') else ''
+    return f"the first {cut['read']}{total} characters of {where}; the rest was not read"
+
+def closest(haystack,wanted,shortest):
+    """Where the longest piece of wanted, at least shortest long, first appears in haystack, as
+    (position in haystack, position in wanted), or None. Each try is a C substring search, so a long
+    repetitive page costs milliseconds where a pure-Python longest-match took seconds."""
+    best=None;low,high=shortest,len(wanted)
+    while low<=high:
+        size=(low+high)//2
+        hit=next(((at,i) for i in range(len(wanted)-size+1) if (at:=haystack.find(wanted[i:i+size]))>=0),None)
+        if hit:best=hit;low=size+1
+        else:high=size-1
+    return best
+
+def missing(wanted,haystack,scope,cut=None):
     """Why a text was not found, with the nearest stretch of text when there is one."""
-    line=f'«{wanted[:200]}» not found in {len(haystack)} characters of '+('text'+place(scope) if scope else 'page text')
+    line=f'«{wanted[:200]}» not found in '+extent(haystack,scope,cut)
     # A short screen is shown whole; on a long one its top says nothing, so the nearest stretch is shown.
     if len(haystack.strip())<=300:return line+(f': «{" ".join(haystack.split())}»' if haystack.strip() else '')
-    match=difflib.SequenceMatcher(None,haystack,wanted,autojunk=False).find_longest_match(0,len(haystack),0,len(wanted))
-    if match.size>=max(3,len(wanted)//3):
-        start=max(0,match.a-match.b);line+=f'; closest: «{haystack[start:start+len(wanted)+20].strip()}»'
+    hit=closest(haystack,wanted,max(3,len(wanted)//3))
+    if hit:
+        start=max(0,hit[0]-hit[1]);line+=f'; closest: «{haystack[start:start+len(wanted)+20].strip()}»'
     return line
+
+async def search(pattern,haystack):
+    """Where pattern first matches haystack, as ((start, end) or None, ''), or (None, why it could not tell)."""
+    try:child=await asyncio.create_subprocess_exec(sys.executable,'-I','-S','-c',SEARCH,stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+    except OSError as error:return None,'The pattern could not be run: '+str(error)[:200]
+    try:out,_=await asyncio.wait_for(child.communicate(json.dumps({'pattern':pattern,'text':haystack}).encode()),SEARCH_SECONDS)
+    except asyncio.TimeoutError:return None,f'The pattern did not finish within {SEARCH_SECONDS} s on {len(haystack)} characters'
+    finally:
+        if child.returncode is None:
+            child.kill();await child.wait()
+    if child.returncode:return None,'The pattern could not be run'
+    return json.loads(out),''
 
 def found(wanted,haystack):
     at=haystack.find(wanted)
@@ -211,9 +248,20 @@ async def read(device,oracle,cursor,memo):
         return None,{**detail,'observed':'Another app was in front: '+(screen.get('activity') or 'unknown')}
     if 'text' not in screen:return None,{**detail,'observed':'The screen hierarchy could not be read'}
     haystack=screen['text']+'\n'+screen.get('labels','')
+    # Text past a read that stopped short was never seen: not finding it there proves nothing either way.
+    cut=screen.get('cut')
+    if kind=='text_match':
+        pattern=oracle['text_match'];span,why=await search(pattern,haystack)
+        if why:return None,{**detail,'observed':why}
+        # A pattern can depend on what follows its match (an end anchor, a word boundary, a lookahead),
+        # so on a read that stopped short even a match proves nothing.
+        if span:return (None if cut else True),{**detail,'observed':f'«{haystack[span[0]:span[1]][:200]}» matches «{pattern}»'
+                       +(f' in {extent(haystack,scope,cut)}; a pattern can depend on the text that follows' if cut else '')}
+        return (None if cut else False),{**detail,'observed':f'Nothing matches «{pattern}» in '+extent(haystack,scope,cut)}
     wanted=oracle['text'] if kind=='text' else oracle['text_absent']
     present=wanted in haystack
-    observed=(found(wanted,haystack) if present else missing(wanted,haystack,scope))
+    observed=(found(wanted,haystack) if present else missing(wanted,haystack,scope,cut))
+    if cut and not present:return None,{**detail,'observed':observed}
     return (present if kind=='text' else not present),{**detail,'observed':observed}
 
 def outcome(results,count):

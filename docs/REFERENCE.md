@@ -155,7 +155,7 @@ Each step is exactly one of five keys, plus an optional `name` used only as a la
 - `event` acts on the device or the page: `route`, `network`, `speed` with an optional `delay_ms`, a standalone `delay_ms`, `wait`, `home`, `back`, `kill`, `relaunch`, `deep_link` and `open_notification`. A `route` may carry the `speed` and `delay_ms` it is to be measured under; that is one operation, not two.
 - `manual` hands the run to a person. On Android recording is stopped and confirmed stopped before the notice appears, so credentials are never recorded or sent to the AI worker; on the web it means acting outside the page, and the per-context video is not cut. The run page offers **Continue**; the wait counts against the run's own budget and is shown as the shorter of the two.
 
-A check or hold states exactly one fact: `text`, `text_absent`, `screen` (`contains` or `equals`, the focused activity on Android and the page address on the web), `playing`, `notification`, or `no_crash`. A website mission adds five facts about the page itself:
+A check or hold states exactly one fact: `text`, `text_absent`, `text_match`, `screen` (`contains` or `equals`, the focused activity on Android and the page address on the web), `playing`, `notification`, or `no_crash`. A website mission adds five facts about the page itself:
 
 - `title: {equals, contains, max_length}`: the document title; every part given must hold.
 - `meta: {name, contains}`: a `<meta>` tag by its name or property; without `contains` it only has to exist.
@@ -163,7 +163,11 @@ A check or hold states exactly one fact: `text`, `text_absent`, `screen` (`conta
 - `href: {text, contains}`: the address of a link found by its visible text. The link is read, never opened.
 - `jsonld: {type, field, equals, present}`: a JSON-LD item of one `@type`, searched through `@graph`; `field` is a dotted path such as `author.name`.
 
-A missing fact reports what was there instead. When a JSON-LD block on the page does not parse, a missing item is unavailable rather than failed, because it may be in that block. `text` and `text_absent` may carry `in:` to read one part of the page: a landmark (`main`, `header`, `footer`, `nav` or `aside`), `{heading: "Reviews"}` for the section under that heading up to the next heading of its level, or `{selector: "…"}`. A region the page does not have makes the step unavailable.
+A missing fact reports what was there instead. When a JSON-LD block on the page does not parse, a missing item is unavailable rather than failed, because it may be in that block. `text`, `text_absent` and `text_match` may carry `in:` to read one part of the page: a landmark (`main`, `header`, `footer`, `nav` or `aside`), `{heading: "Reviews"}` for the section under that heading up to the next heading of its level, or `{selector: "…"}`. A region the page does not have makes the step unavailable. A landmark or selector reads every element it matches, once each (an element inside another match is not read twice), and joins their text: `text` passes when any match shows it, and `text_absent` fails when any match does. To check one element, use a selector that matches only that element, such as an id or a data attribute.
+
+`text_match` is a regular expression, up to 300 characters, for text that changes by design: a date, a count, a relative time. `text_match: 'Updated (\d+ days? ago|today)'` passes on any day, and the observed line quotes the text that matched. `\d` matches a digit in any script (Latin, Arabic-Indic, Persian, Devanagari and others), so one pattern covers localized numerals. Matching is case-sensitive unless the pattern starts with `(?i)`. In YAML, put a pattern that holds a backslash in single quotes: inside double quotes a backslash starts an escape. A pattern that does not compile is refused when the mission is saved. One that takes longer than 2 seconds on the page is stopped, and the step is unavailable.
+
+A text fact reads up to 200,000 characters of the page or region. On a longer page, `text` found in that part counts as usual. Text not found there makes the step unavailable, never absent or failed, and the observed line says how much was read, for example "not found in the first 200000 of 231208 characters of page text; the rest was not read". A `text_match` on such a read is unavailable even when it matches, because a pattern can depend on the text that follows its match.
 
 Three modifiers apply to any fact. `policy: unknown` marks a behaviour nobody has confirmed: it is recorded as an observation with severity `info`, deducts nothing, blocks nothing, and can never be required. `severity` defaults to P2. `required` defaults to true under confirmed policy; a required failure or a required measurement that could not be established stops the steps that depend on it, and each skipped step names the step that stopped it. Set `required: false` on a check whose failure should be reported without stopping the rest.
 
@@ -205,8 +209,18 @@ sign in to at least one AI CLI.
 A fresh installation keeps its records in SQLite at `data/records.db`. Three
 environment variables change where things live and which port is used:
 `DATABASE_URL` selects the database, `PEX_DATA` moves the data directory and
-`PEX_PORT` moves the service off 8741. Together they start a second, isolated
-service beside the running one, which is how the measurements in
+`PEX_PORT` moves the service off 8741. With `DATABASE_URL` unset, the launcher
+keeps the records in `PEX_DATA` too, so `PEX_PORT` and `PEX_DATA` alone start a
+second, isolated console beside the running one, for example a newer version
+under test. A new data directory starts on SQLite. Point the CLI at it with
+`--url`:
+
+```bash
+PEX_PORT=8742 PEX_DATA=$PWD/tmp/data ./start.command
+.venv/bin/python scripts/cli.py --url http://127.0.0.1:8742 missions
+```
+
+Without the launcher, set the database as well. This is how the measurements in
 `OPTIMIZATION.md` were taken:
 
 ```bash
@@ -300,6 +314,38 @@ Schedules run while the service is alive and persist across restarts. Their mini
 `report` writes the shareable standalone HTML report of a finished run — the same builder `/pex-run-brief` uses, now `engine/report.py` — through `POST /api/runs/{id}/report`, which the run page's **Export HTML** control also calls. The body carries the choice the user made there: `provider` (`codex`, `claude`, `auto`), `model` (empty or `dynamic` takes the review tier of `ai.ROUTES`), `codex_account` and `refresh`; both ids pass the mission's `model_alias` and `account_alias` validation before they reach a command line. One AI call at effort `high` reads up to six screenshots — the screens findings point at, plus the first and last — and returns only judgment: headline, ranked improvements, journey, corrections and what the run did not cover. Every number in the page comes from the record, and an item citing an evidence id the run has no screenshot for is dropped rather than rendered. The narrative is cached in the run folder as `report-narrative.json`, keyed by the provider and model asked for, while the HTML is rebuilt from the live record on every export, so later finding review is reflected without a second call. The run must be finished (409 otherwise), and the chosen worker must be signed in (409); a worker that stops answering ends the request with 504 rather than a stack trace, after ten minutes — long enough for a big run, since the call reads a whole journey at once rather than one step of it. Screenshots for a run owned by the team server are fetched into the local artifact cache first. The call is not recorded in the run's AI usage table, because a finished run's record — possibly shared and revisioned — is not rewritten by an export; the model that wrote it is named in the report's footer instead.
 
 `findings` prints findings as JSON, filtered to one workspace or one run, and `--grouped` folds one issue into one row across runs; `review` sets a finding's status (`open`, `accepted`, `resolved`, `dismissed`) and owner and reports how many earlier reports of the same issue it synced; `compare` prints what changed between two runs. `health` shows the version and the database, worker and browser readiness; `models` lists the selectable model ids with their estimated prices; `run --network` overrides the mission's profile for one run; `run --wait` prints the run's AI usage and cost estimate when it finishes, and with `--json` prints one JSON object instead: the run, its AI calls and the estimated cost (`continue --wait --json` does the same). `import --update` changes one mission: the fields in the file replace its own and the rest stay, and an unknown field is refused. `GET /api/missions/{id}` returns one mission. Every command accepts `--url` for a service on another port.
+
+### A complete mission file
+
+`import` takes one mission as YAML. Every field below is optional except `name`, `goal` and, for a website, `url`; a field left out takes the default in its comment. Two defaults are worth setting on purpose: `provider` is `codex`, and `locale` is `fa-IR`.
+
+```yaml
+name: "Release check: product page"
+goal: "Open the first product on the home page and confirm its product page opens."
+url: "https://www.example.com/"
+allowed_domains: [www.example.com, api.example.com]  # default: only the url's own site
+mode: journey               # journey | explore | audit | benchmark
+viewport: "360x800"         # default desktop; also mobile, tablet or any WIDTHxHEIGHT from 240 to 3840
+color_scheme: light         # default: the browser's own; also dark, no-preference
+locale: en-US               # default fa-IR
+browser: chromium           # default; also firefox, webkit
+network: baseline           # default
+provider: auto              # default codex; also claude, auto, none
+model: dynamic              # default: the CLI's own model; dynamic picks a model and effort per call
+effort: low                 # default; also medium, high, xhigh. Dynamic sets it per call
+max_steps: 8                # default 6, from 1 to 40
+max_seconds: 600            # default 600, from 30 to 3600
+ai_budget: 20               # default 10, from 0 to 60
+pillars: [functionality, ux_ui]  # default: all five
+visibility: team            # default; local keeps the mission on this Mac
+scenario:
+  - check: {text_absent: "Out of stock", in: main}
+  - check: {text_match: 'Added (\d+ days? ago|today)', in: {selector: "#latest"}}
+  - goal: "Open the first product in the list."
+    expect: "A product page is open, with a price and an add-to-cart button."
+  - check: {screen: {contains: "/products/"}}
+  - check: {no_crash: true}
+```
 
 CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
 

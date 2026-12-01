@@ -8,9 +8,11 @@ from urllib.parse import urlsplit
 # editing and exchange representation only; the mission never keeps the text.
 # The same vocabulary runs on an Android device and in a browser page.
 PLACEHOLDER=re.compile(r'<[^<>]{0,120}>')
-ORACLES=('text','text_absent','screen','playing','notification','no_crash','title','meta','link','href','jsonld')
+ORACLES=('text','text_absent','text_match','screen','playing','notification','no_crash','title','meta','link','href','jsonld')
 # Facts only a browser page has: its head, its links and its structured data.
 WEB_ORACLES=('title','meta','link','href','jsonld')
+# Facts about the readable text, which may be read from one region of a web page.
+TEXT_ORACLES=('text','text_absent','text_match')
 LANDMARKS=('main','header','footer','nav','aside')
 VIEWPORT=r'^(desktop|mobile|tablet|[1-9][0-9]{2,3}x[1-9][0-9]{2,3})$'
 EVENTS=('route','network','speed','delay_ms','kill','home','back','wait','relaunch','deep_link','open_notification')
@@ -118,6 +120,8 @@ class Oracle(BaseModel):
     model_config=ConfigDict(**STRICT)
     text: str = Field(default='', max_length=4000)
     text_absent: str = Field(default='', max_length=4000)
+    # A regular expression for text that changes by design, such as a date or a count.
+    text_match: str = Field(default='', max_length=300)
     screen: Match | None = None
     playing: bool | None = None
     notification: Notification | None = None
@@ -137,7 +141,10 @@ class Oracle(BaseModel):
     def one_oracle(self):
         chosen=[k for k in ORACLES if getattr(self,k) not in (None,'')]
         if len(chosen)!=1:raise ValueError('A check or hold states exactly one of: '+', '.join(ORACLES))
-        if self.in_ and chosen[0] not in ('text','text_absent'):raise ValueError('in scopes a text or text_absent fact')
+        if self.in_ and chosen[0] not in TEXT_ORACLES:raise ValueError('in scopes a text, text_absent or text_match fact')
+        if self.text_match:
+            try:re.compile(self.text_match)
+            except re.error as error:raise ValueError(f'text_match is not a valid regular expression: {error}')
         # An unknown expectation is an observation: it never blocks a release, so it cannot be required.
         if self.policy=='unknown':
             if self.required:raise ValueError('An unknown-policy observation records what happened; it cannot be required')

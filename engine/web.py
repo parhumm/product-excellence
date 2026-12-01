@@ -10,16 +10,21 @@ from .scenario import ScenarioError
 # This shapes the browser, not the link: it is configuration evidence, not throughput.
 SPEEDS={'gsm':(0.014,0.014,650),'edge':(0.24,0.2,420),'umts':(0.384,0.128,200),'lte':(50,10,20),'full':(0,0,0)}
 
+# How much page text one check reads. This bounds a substring test, not an AI prompt; a read that
+# stops short says so, and a text it did not find there is unavailable, never absent.
+TEXT_CAP=200_000
+BODY=r"""(cap)=>{const t=document.body?document.body.innerText:'';return {text:t.slice(0,cap),total:t.length,cut:t.length>cap}}"""
 # The text of one region: every landmark or selector match, or a heading's section up to the next
 # heading of the same or a higher level. A region the page lacks says so instead of reading as empty.
-REGION=r"""(scope)=>{
+REGION=r"""([scope,cap])=>{
   const LANDMARK={main:'main,[role=main]',header:'header,[role=banner]',footer:'footer,[role=contentinfo]',nav:'nav,[role=navigation]',aside:'aside,[role=complementary]'};
   if(!document.body)return {error:'The page has no body yet'};
   // Rendered, or display:contents (no box of its own) in a rendered parent; o adds the element's own CSS visibility,
   // which can override a hidden parent's. Its innerText is still the rendered text of its children.
   const VIS={visibilityProperty:true,checkVisibilityCSS:true},shown=(e,o)=>!e.checkVisibility||e.checkVisibility(o)||getComputedStyle(e).display==='contents'&&(!o||getComputedStyle(e).visibility==='visible')&&!!e.parentElement&&shown(e.parentElement);
   // Whitespace between blocks would otherwise leave blank and space-padded lines.
-  const lines=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).join('\n').slice(0,14000);
+  const lines=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).join('\n');
+  const cut=(t,more)=>({text:t.slice(0,cap),total:more?null:t.length,cut:more||t.length>cap});
   if(scope.landmark||scope.selector){
     let found;
     try{found=[...document.querySelectorAll(scope.landmark?LANDMARK[scope.landmark]:scope.selector)]}
@@ -27,7 +32,7 @@ REGION=r"""(scope)=>{
     found=found.filter(e=>!found.some(o=>o!==e&&o.contains(e)));
     if(!found.length)return {error:scope.landmark?'No <'+scope.landmark+'> region on this page':'Nothing on this page matches '+scope.selector};
     // innerText of a region that is not rendered is its raw source text, so it reads as nothing.
-    return {text:lines(found.map(e=>shown(e)?e.innerText:'').join('\n'))};
+    return cut(lines(found.map(e=>shown(e)?e.innerText:'').join('\n')),false);
   }
   const clean=s=>(s||'').replace(/\s+/g,' ').trim(),want=clean(scope.heading);
   const headings=[...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')];
@@ -42,11 +47,12 @@ REGION=r"""(scope)=>{
     const p=n.parentElement;
     if(!p||p.closest('script,style,noscript,template')||!range.intersectsNode(n))return NodeFilter.FILTER_REJECT;
     return !shown(p,VIS)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}});
-  let text='',last=null;
-  for(let n=walker.nextNode();n&&text.length<14000;n=walker.nextNode()){
+  let text='',last=null,n=walker.nextNode();
+  // Stopped at the cap with nodes left over: the section's full length is not known.
+  for(;n&&text.length<cap;n=walker.nextNode()){
     const b=block(n.parentElement);if(last&&b!==last)text+='\n';last=b;text+=n.nodeValue.replace(/\s+/g,' ');
   }
-  return {text:lines(text)};
+  return cut(lines(text),!!n);
 }"""
 HEAD=r"""(linkText)=>{
   // Rendered, or display:contents (no box of its own) in a rendered parent; o adds the element's own CSS visibility,
@@ -76,11 +82,11 @@ class Browser:
         of one region of it. Never raises."""
         found={'at':store.now(),'activity':self.page.url,'package':'','labels':''}
         try:
-            if not scope:found['text']=self.hide(await self.page.evaluate('()=>document.body?document.body.innerText.slice(0,14000):""'))
-            else:
-                region=await self.page.evaluate(REGION,scope)
-                if 'text' in region:found['text']=self.hide(region['text'])
-                else:found['error']=region['error']
+            region=await self.page.evaluate(REGION,[scope,TEXT_CAP]) if scope else await self.page.evaluate(BODY,TEXT_CAP)
+            if 'text' in region:
+                found['text']=self.hide(region['text'])
+                if region.get('cut'):found['cut']={'read':len(region['text']),'total':region.get('total')}
+            else:found['error']=region['error']
         except Exception as error:found['error']='Page text unavailable: '+str(error)[:200]
         found['activity']=self.page.url
         return found

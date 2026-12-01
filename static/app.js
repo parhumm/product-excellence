@@ -215,11 +215,11 @@ const targetHelp=available=>{const base='Websites and Android apps are managed u
 // runs on an Android device and in a browser page; the target decides which.
 const STEP_KINDS={goal:'Goal for the AI worker',check:'Check a fact',hold:'Hold a fact',event:'Do something to the app',manual:'Ask the operator'};
 const EVENT_KINDS={route:'Change the way out',network:'Switch transport',speed:'Shape link speed',delay_ms:'Add network delay',wait:'Wait',home:'Send to the background',kill:'Kill the app / drop the page',back:'Go back',relaunch:'Start again',deep_link:'Open a link',open_notification:'Open a notification'};
-const ORACLE_KINDS={text:'Text is on screen',text_absent:'Text is not on screen',screen:'Screen (activity or page address)',playing:'Playback',notification:'Notification posted',no_crash:'No crash or ANR',
+const ORACLE_KINDS={text:'Text is on screen',text_absent:'Text is not on screen',text_match:'Text matches a pattern',screen:'Screen (activity or page address)',playing:'Playback',notification:'Notification posted',no_crash:'No crash or ANR',
 title:'Page title (web)',meta:'Meta tag (web)',link:'Head link (web)',href:'Where a link points (web)',jsonld:'Structured data, JSON-LD (web)'};
 const LANDMARKS={main:'the page <main>',header:'the header',footer:'the footer',nav:'the navigation',aside:'the sidebar'};
 const EVENT_DEFAULT={route:'direct',network:'wifi',speed:'edge',delay_ms:300,wait:10,home:true,kill:true,back:true,relaunch:true,deep_link:'https://',open_notification:''};
-const ORACLE_DEFAULT={text:'',text_absent:'',screen:{contains:''},playing:true,notification:{text:'',present:true},no_crash:true,
+const ORACLE_DEFAULT={text:'',text_absent:'',text_match:'',screen:{contains:''},playing:true,notification:{text:'',present:true},no_crash:true,
 title:{contains:''},meta:{name:'description',contains:''},link:{rel:'canonical',href_contains:''},href:{text:'',contains:''},jsonld:{type:'',field:''}};
 const routeName=id=>id==='direct'?'Direct connection':((state.egresss||[]).find(e=>e.id===id)?.name||'missing route '+id);
 // A route the operator picked and then deleted stays visible as wrong; it never becomes direct on its own.
@@ -290,8 +290,8 @@ return kinds+`<p class="cell wide muted">${esc({home:'Sends the app to the home 
 function oracleBody(step,kind,i){const o=step[kind],f=oracleKind(o),p=kind+'.';
 const kinds=act(i,'oracle-kind','Fact',Object.entries(ORACLE_KINDS).map(([x,t])=>option(x,t,f)).join(''),'wide');
 let fact;
-if(f==='text'||f==='text_absent'){const w=scopeKind(o.in);
-fact=inp(i,p+f,o[f],f==='text'?'Text that must be readable':'Text that must not be there','Now playing')
+if(['text','text_absent','text_match'].includes(f)){const w=scopeKind(o.in);
+fact=inp(i,p+f,o[f],{text:'Text that must be readable',text_absent:'Text that must not be there',text_match:'Regular expression the text must match'}[f],f==='text_match'?'Updated \\d+ days? ago':'Now playing')
 +act(i,'scope-kind','Where (web)',option('','Anywhere on the page',w)+Object.entries(LANDMARKS).map(([x,t])=>option(x,'Only in '+t,w)).join('')+option('heading','Under a heading',w)+option('selector','In a CSS selector',w),'narrow')
 +(w==='heading'?inp(i,p+'in.heading',o.in.heading,'Heading text','In brief'):w==='selector'?inp(i,p+'in.selector',o.in.selector,'CSS selector','#reviews'):'')}
 else if(f==='title')fact=inp(i,p+'title.contains',o.title.contains,'Contains (optional)','Atomic Habits')+inp(i,p+'title.equals',o.title.equals,'Is exactly (optional)','')+inp(i,p+'title.max_length',o.title.max_length,'At most this many characters (optional)','','narrow','number');
@@ -413,7 +413,7 @@ if(el.dataset.act==='event-kind')step.event={[el.value]:EVENT_DEFAULT[el.value]}
 if(el.dataset.act==='oracle-kind'){const kind=stepKind(step),o=step[kind];
 for(const f of Object.keys(ORACLE_KINDS))delete o[f];o[el.value]=clone(ORACLE_DEFAULT[el.value]);
 // Only text facts read a region of the page.
-if(!['text','text_absent'].includes(el.value))delete o.in}
+if(!['text','text_absent','text_match'].includes(el.value))delete o.in}
 if(el.dataset.act==='scope-kind'){const o=step[stepKind(step)];if(!el.value)delete o.in;else o.in=el.value==='heading'?{heading:''}:el.value==='selector'?{selector:''}:{landmark:el.value}}
 if(el.dataset.act==='match-kind'){const o=step[stepKind(step)].screen,kept=o.contains||o.equals;step[stepKind(step)].screen={[el.value]:kept}}
 draw()};

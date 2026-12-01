@@ -287,6 +287,42 @@ def test_a_missing_text_on_a_long_page_shows_the_nearest_stretch():
     assert engine.missing('Kurosawa','Paused',None).endswith(': «Paused»')
     assert engine.found('Total',page).startswith('«Total» found: «') and '12,90 EUR' in engine.found('Total',page)
 
+async def test_a_read_that_stopped_short_never_proves_text_is_absent():
+    cut={'read':200000,'total':231208}
+    long=lambda:Stub([screen('Terms. '*100,cut=cut)])
+    absent=(await play([{'check':{'text_absent':'FORBIDDEN','within':1}}],long()))[0]
+    assert absent['status']=='unavailable'
+    assert 'not found in the first 200000 of 231208 characters of page text; the rest was not read' in absent['reason']
+    assert (await play([{'check':{'text':'FORBIDDEN','within':1}}],long()))[0]['status']=='unavailable'
+    # What was read still counts: text found before the cut is there.
+    assert [r['status'] for r in await play([{'check':{'text':'Terms','within':1,'required':False}},
+                                             {'check':{'text_absent':'Terms','within':1}}],long())]==['passed','failed']
+
+async def test_a_pattern_matches_text_that_changes_by_design():
+    steps=[{'check':{'text_match':r'New · (\d+ days? ago|today)','within':1}},
+           {'check':{'text_match':r'Updated \d+ days ago','within':1}},
+           {'check':{'text_match':'Price','within':1}}]
+    results=await play(steps,Stub([screen('Shelf\nNew · ۲ days ago\nUpdated 3 days ago')]))
+    assert [r['status'] for r in results]==['passed','passed','failed']
+    # \d is a digit in any script, so a Persian or Arabic-Indic numeral matches as a Latin one does.
+    assert results[0]['samples'][-1]['observed']==r'«New · ۲ days ago» matches «New · (\d+ days? ago|today)»'
+    assert results[2]['samples'][-1]['observed'].startswith('Nothing matches «Price» in ')
+    cut=(await play([{'check':{'text_match':'Price','within':1}}],Stub([screen('Shelf',cut={'read':5,'total':None})])))[0]
+    assert cut['status']=='unavailable' and 'the first 5 characters of page text; the rest was not read' in cut['reason']
+    scoped=(await play([{'check':{'text_match':r'\d+ EUR','in':'main','within':1}}],Page(HEAD,{'main':'Price 10 EUR'})))[0]
+    assert scoped['status']=='passed' and scoped['requested'].endswith('matching "\\d+ EUR" in the page <main>')
+
+async def test_a_runaway_pattern_is_stopped_and_proves_nothing(monkeypatch):
+    monkeypatch.setattr(engine,'SEARCH_SECONDS',0.5)
+    began=time.monotonic()
+    result=(await play([{'check':{'text_match':'(a+)+$','within':1}}],Stub([screen('a'*40+'b')])))[0]
+    assert result['status']=='unavailable' and 'did not finish within 0.5 s' in result['reason'] and time.monotonic()-began<10
+
+def test_a_pattern_must_compile_and_runs_on_a_device_too():
+    with pytest.raises(ValueError,match='not a valid regular expression'):Step.model_validate({'check':{'text_match':'(unclosed'}})
+    with pytest.raises(ValueError,match='exactly one of'):Step.model_validate({'check':{'text':'a','text_match':'a'}})
+    assert mission(scenario=[{'check':{'text_match':r'\d+ min left'}}]).scenario[0].check.text_match==r'\d+ min left'
+
 async def scripted(steps,outcomes):
     """Run steps whose goals answer from `outcomes` in order, recording what each goal was asked."""
     asked=[]
@@ -319,7 +355,7 @@ def test_new_step_fields_are_validated_and_leave_old_digests_alone():
     old={'check':{'text':'Now playing','within':5}}
     dumped=Step.model_validate(old).model_dump()
     assert dumped['check']['in'] is None and dumped['expect']==''
-    legacy={k:v for k,v in dumped.items() if k!='expect'};legacy['check']={k:v for k,v in dumped['check'].items() if k not in ('in','title','meta','link','href','jsonld')}
+    legacy={k:v for k,v in dumped.items() if k!='expect'};legacy['check']={k:v for k,v in dumped['check'].items() if k not in ('in','text_match','title','meta','link','href','jsonld')}
     assert scenario_digest([dumped])==scenario_digest([legacy])
     assert scenario_digest([Step.model_validate({**old,'check':{**old['check'],'in':'main'}}).model_dump()])!=scenario_digest([dumped])
 
@@ -332,3 +368,11 @@ def test_a_page_size_and_colour_scheme_belong_to_website_missions():
     with pytest.raises(ValueError,match='custom viewport applies to website missions'):mission(viewport='360x800')
     with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'title':{'contains':'a'}}}])
     with pytest.raises(ValueError,match='reads a web page'):mission(scenario=[{'check':{'text':'a','in':'main'}}])
+
+def test_the_complete_mission_file_in_the_reference_is_accepted():
+    from pathlib import Path
+    text=Path(__file__).resolve().parents[1].joinpath('docs/REFERENCE.md').read_text()
+    block=text.split('### A complete mission file',1)[1].split('```yaml\n',1)[1].split('```',1)[0]
+    m=Mission.model_validate(yaml.safe_load(block))
+    assert m.scenario[1].check.text_match=='Added (\\d+ days? ago|today)'
+    assert m.scenario[0].check.in_.landmark=='main'

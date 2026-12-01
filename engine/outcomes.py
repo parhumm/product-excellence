@@ -78,13 +78,17 @@ def actionable(run):
     """Findings a reader still has to act on: not rejected by the critic, not closed by a reviewer."""
     return [f for f in run.get('findings',[]) if f.get('verifier_status')!='REJECTED' and f.get('status') not in ('dismissed','resolved')]
 
+def to_act_on(findings):
+    """The open findings that are work. An informational observation is kept and reported, but it is not
+    work. A scenario step's contradicted, still unagreed expectation is: someone has to decide what the
+    product should do."""
+    return [f for f in findings if f.get('severity')!='info' or f.get('scenario_step')]
+
 def gate(run):
     open_findings=actionable(run)
     if any(f['severity'] in ('P0','P1') and f.get('verifier_status')=='CONFIRMED' and f.get('reproduced') for f in open_findings):return 'block'
     incomplete=any(v['status']!='evaluated' for v in run.get('coverage',{}).values())
-    # An informational observation is kept and reported, but it is not release work. A scenario step's
-    # contradicted, still unagreed expectation is: someone has to decide what the product should do.
-    work=[f for f in open_findings if f.get('severity')!='info' or f.get('scenario_step')]
+    work=to_act_on(open_findings)
     return 'warn' if work or incomplete or run.get('status')!='completed' or run.get('evaluation_error') or run.get('policy_blocked_requests') else 'pass'
 
 def scores(run):
@@ -137,7 +141,7 @@ def executive_summary(run):
     narrative=run.get('ai_summary') or {}
     rating=run.get('scores') or scores(run)
     overall=rating.get('overall') or {}
-    open_findings=actionable(run)
+    open_findings=to_act_on(actionable(run));notes=len(actionable(run))-len(open_findings)
     counts={s:sum(1 for f in open_findings if f.get('severity')==s) for s in SEVERITY_ORDER}
     counts={k:v for k,v in counts.items() if v}
     gaps=[p for p,v in (run.get('coverage') or {}).items() if v.get('status')!='evaluated']
@@ -148,6 +152,7 @@ def executive_summary(run):
     if run.get('continuations'):facts.append(visits(run)+': the report covers every visit.')
     facts.append('Overall score '+str(overall['score'])+' of 100 across '+str(overall.get('scored',0))+' of '+str(overall.get('of',0))+' selected pillars.' if overall.get('score') is not None else 'No pillar could be scored in this run.')
     facts.append('Open findings: '+', '.join(str(v)+' '+k for k,v in counts.items())+'.' if counts else 'No open findings were recorded.')
+    if notes:facts.append(f"{notes} informational note{'s' if notes>1 else ''}, kept with the findings; no action needed.")
     if gaps:facts.append('Not evaluated: '+', '.join(gaps)+'.')
     if run.get('evaluation_error'):facts.append('AI evaluation incomplete: '+str(run['evaluation_error']))
     if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.')

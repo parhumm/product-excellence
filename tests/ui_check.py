@@ -45,7 +45,7 @@ async def scenario_builder(page):
   await first.locator('select[data-act=event-kind]').select_option(operation)
   assert await first.locator('select[data-act=event-kind]').input_value()==operation,f'Event {operation} is not offered'
  await first.locator('select[data-act=kind]').select_option('check')
- for fact in ['text','text_absent','screen','playing','notification','no_crash']:
+ for fact in ['text','text_absent','text_match','screen','playing','notification','no_crash']:
   await first.locator('select[data-act=oracle-kind]').select_option(fact)
   assert await first.locator('select[data-act=oracle-kind]').input_value()==fact,f'Fact {fact} is not offered'
  await first.locator('select[data-act=oracle-kind]').select_option('text')

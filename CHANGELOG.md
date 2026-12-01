@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **Text checks read long pages in full.** A `text`, `text_absent` or
+  `text_match` fact reads up to 200,000 characters of the page or region, not
+  the first 14,000. When a read still stops short, text not found there makes
+  the step unavailable and says how much was read; it is never reported absent
+  or failed on a partial read.
+- **`text_match` checks text that changes by design.** A regular expression,
+  such as `'Updated (\d+ days? ago|today)'`, passes on any matching date, count
+  or relative time; `\d` matches digits in any script. A pattern that does not
+  compile is refused on save, and one still running after 2 seconds is stopped
+  and proves nothing. It takes `in:` like the other text facts.
+- **Informational notes are not open work.** An `info` finding outside a
+  scenario step no longer counts toward the gate, the open-finding totals, the
+  owner's next steps or the top findings. The summary and report count it as a
+  note. The review prompt asks for working behaviour in the summary, not as a
+  finding.
+- **`start.command` keeps the records in `PEX_DATA`.** The SQLite database and
+  the local PostgreSQL cluster follow `PEX_DATA`, so `PEX_PORT` and `PEX_DATA`
+  start a second, isolated console.
+- **Documented:** how `in: {selector}` reads several matches, and a complete
+  mission file with every default, checked by a test.
+
 ## 1.11.0 — 2026-11-29
 
 - **A worker can reach clickable cells and scroll the right region.** The

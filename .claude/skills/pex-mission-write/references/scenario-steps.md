@@ -32,6 +32,7 @@ Exactly one per step.
 | --- | --- | --- |
 | `text: "…"` | That text is readable on the app's own screen. | That text is readable in the page. |
 | `text_absent: "…"` | That text is not on the app's own screen. Anchor the screen first with a goal. | Same, in the page. |
+| `text_match: '…'` | Some text on the app's own screen matches this regular expression. | Same, in the page. |
 | `screen: {contains: "…"}` or `{equals: "…"}` | The focused package/activity matches. | The page address matches. |
 | `playing: true` or `false` | MediaSession reports playback, corroborated by position updates. | The first `<video>`/`<audio>` element that has loaded anything reports it. |
 | `notification: {text: "…", present: true}` | This package is showing a matching notification now. | The page created a matching notification through the Notification API. |
@@ -42,10 +43,16 @@ Exactly one per step.
 | `href: {text: "Buy now", contains: "/buy/"}` | Not available. | The address of the link with that visible text. Read, never opened. |
 | `jsonld: {type: Book, field: author.name, equals: "…"}` | Not available. | A JSON-LD item of that `@type`, `@graph` included; `present: false` for its absence. |
 
-`text` and `text_absent` may add `in:` to read one part of a web page: `in: main` (or `header`,
-`footer`, `nav`, `aside`), `in: {heading: "Reviews"}` for the section under that heading, or
+`text`, `text_absent` and `text_match` may add `in:` to read one part of a web page: `in: main` (or
+`header`, `footer`, `nav`, `aside`), `in: {heading: "Reviews"}` for the section under that heading, or
 `in: {selector: "…"}`. Use it when the same words appear elsewhere on the page, such as a price in the
-basket and in a recommendation.
+basket and in a recommendation. A landmark or selector reads every element it matches and joins their
+text, so give a selector that matches only the element you mean.
+
+Use `text_match` for text that changes by design, such as a date, a count or a relative time:
+`text_match: 'Updated (\d+ days? ago|today)'`. Keep it in single quotes, because a backslash inside
+double quotes starts a YAML escape. `\d` matches digits in any script. Start with `(?i)` to ignore case.
+A pattern that does not compile is refused on save.
 
 Three modifiers apply to any of them:
 

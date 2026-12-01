@@ -80,6 +80,7 @@ def evaluate_android(observation,logs='',measurements=None):
 
 SCENARIO_ADVICE={'text':'Reproduce this step and fix the screen that did not show it',
  'text_absent':'Find what still carries the previous account or session state on this screen',
+ 'text_match':'Reproduce this step and fix the screen that did not show it',
  'screen':'Follow the same route and fix where the app lands',
  'playing':'Inspect the player and its media session at this point of the journey',
  'notification':'Inspect what the app posts and where opening it leads',
@@ -87,7 +88,7 @@ SCENARIO_ADVICE={'text':'Reproduce this step and fix the screen that did not sho
 
 # Step fields added after digests were first recorded. They count only once used, so a
 # scenario that does not use them keeps the identity, rules and replays it already had.
-LATER_FIELDS={'expect':'','in':None,'title':None,'meta':None,'link':None,'href':None,'jsonld':None}
+LATER_FIELDS={'expect':'','in':None,'text_match':'','title':None,'meta':None,'link':None,'href':None,'jsonld':None}
 
 def settled(node):
     if isinstance(node,list):return [settled(n) for n in node]

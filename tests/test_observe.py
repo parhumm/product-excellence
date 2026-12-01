@@ -135,7 +135,7 @@ SITE = """<!doctype html><html><head><meta charset="utf-8"><title>Atomic Habits 
 @pytest.mark.asyncio
 async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser():
     playwright = pytest.importorskip('playwright.async_api')
-    from engine.web import HEAD, REGION
+    from engine.web import HEAD, REGION, TEXT_CAP
     collect = pathlib.Path(__file__).resolve().parents[1].joinpath('engine/collect.js')
     async with playwright.async_playwright() as p:
         try:
@@ -150,12 +150,12 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
         await page.route('https://example.test/**', lambda r: r.fulfill(body=SITE, content_type='text/html'))
         await page.goto('https://example.test/book/atomic')
         await page.wait_for_function('document.body.dataset.sw')
-        details = await page.evaluate(REGION, {'heading': 'Details'})
-        main = await page.evaluate(REGION, {'landmark': 'main'})
-        missing = await page.evaluate(REGION, {'landmark': 'nav'})
-        hidden = await page.evaluate(REGION, {'landmark': 'footer'})
-        contents = await page.evaluate(REGION, {'selector': '#plan'})
-        invalid = await page.evaluate(REGION, {'selector': 'p[['})
+        details = await page.evaluate(REGION, [{'heading': 'Details'}, TEXT_CAP])
+        main = await page.evaluate(REGION, [{'landmark': 'main'}, TEXT_CAP])
+        missing = await page.evaluate(REGION, [{'landmark': 'nav'}, TEXT_CAP])
+        hidden = await page.evaluate(REGION, [{'landmark': 'footer'}, TEXT_CAP])
+        contents = await page.evaluate(REGION, [{'selector': '#plan'}, TEXT_CAP])
+        invalid = await page.evaluate(REGION, [{'selector': 'p[['}, TEXT_CAP])
         head = await page.evaluate(HEAD, 'Buy now')
         blocked = await page.evaluate('window.__pex.service_workers_blocked')
         worker = await page.evaluate('document.body.dataset.sw')
@@ -165,9 +165,9 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
     assert details['text'].split('\n') == ['Hardcover, 320 pages, signed', 'shown anyway', 'Format', 'Paperback too']
     assert 'Five stars' in main['text'] and 'Deep Work' not in main['text']
     # A region that is there but not rendered reads as nothing, not as its source text.
-    assert hidden == {'text': ''}
+    assert hidden == {'text': '', 'total': 0, 'cut': False}
     # display:contents has no box of its own, but what it holds is on screen.
-    assert contents == {'text': 'Paid plan'}
+    assert contents == {'text': 'Paid plan', 'total': 9, 'cut': False}
     assert missing == {'error': 'No <nav> region on this page'} and invalid['error'].startswith('Not a valid CSS selector')
     assert head['title'] == 'Atomic Habits — Shop' and {'name': 'description', 'property': '', 'content': 'Tiny changes'} in head['meta']
     assert {'rel': 'canonical', 'href': 'https://example.test/book/atomic'} in head['link']
@@ -177,6 +177,45 @@ async def test_regions_head_facts_and_a_blocked_service_worker_in_a_real_browser
         ('Buy now', '/buy/atomic'), ('Buy now', '/buy/contents'), ('Buy now as a gift', '/buy/gift'), ('Buy now for a friend', '/buy/other')]
     # The site's own registration code ran on its normal path: no error, no worker, one attempt counted.
     assert errors == [] and worker == 'true' and blocked == 1
+
+
+# A long legal page: the old wording sits past the first 15,000 characters, in <main> and under a heading.
+LONG = ('<!doctype html><meta charset="utf-8"><body><main><h2>Terms</h2>'
+        + '<p>Plain clause about how the service is used.</p>' * 400 + '<p>FORBIDDEN wording</p></main></body>')
+
+
+@pytest.mark.asyncio
+async def test_a_long_page_is_read_past_the_old_cut_and_a_short_read_never_proves_absence(monkeypatch):
+    playwright = pytest.importorskip('playwright.async_api')
+    import time
+    from engine import scenario, web
+    from engine.contracts import Step
+    async def quiet(message, kind='info'): pass
+    steps = [{'check': {'text_absent': 'FORBIDDEN', 'within': 1, 'required': False, **extra}}
+             for extra in ({}, {'in': 'main'}, {'in': {'heading': 'Terms'}}, {'in': {'selector': 'main p'}})]
+    async with playwright.async_playwright() as p:
+        try:
+            browser = await p.chromium.launch()
+        except playwright.Error as e:  # no browser binary on this machine
+            pytest.skip(f'chromium unavailable: {e}')
+        page = await browser.new_page()
+        await page.set_content(LONG)
+        device = web.Browser(page, None, None, {}, {'console': []}, {}, str, [], [])
+        async def play():
+            script = scenario.Scenario([Step.model_validate(s).model_dump() for s in steps], device, notify=quiet,
+                                       goal=None, deadline=time.monotonic() + 30)
+            return await script.run()
+        whole = await play()
+        monkeypatch.setattr(web, 'TEXT_CAP', 1000)
+        short = await play()
+        await browser.close()
+    assert len(LONG) > 15000
+    # Every way of reading reaches the end of the page, so the old wording is found.
+    assert [r['status'] for r in whole] == ['failed'] * 4
+    # Cut short, none of them can say the wording is gone, and each says how much it read.
+    assert [r['status'] for r in short] == ['unavailable'] * 4
+    assert 'not found in the first 1000 of ' in short[0]['reason'] and 'the rest was not read' in short[0]['reason']
+    assert 'not found in the first 1000 characters of text under the heading "Terms"; the rest was not read' in short[2]['reason']
 
 
 # Day cells as many date pickers draw them: a table whose parent handles the click, only the cursor

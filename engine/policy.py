@@ -133,14 +133,23 @@ def allowed_url(url, mission):
     except ValueError: pass
     return True
 
+def credential_origin(url, mission):
+    """Where the stored sign-in password may be typed: a page on the mission's own domains, never a
+    competitor's, and on an approved local site only its own origin, not another approved port that serves it."""
+    target=origin(url)
+    if not target or target[1] not in own_hosts(mission):return False
+    return target==origin(mission.get('url','')) or not approved_local_site(url,mission)
+
 def mutation_allowed(method, url, mission, operator_supplied=False):
     # A journey operates the website the way a person would, so the website's own form
-    # submissions must reach it; so must they for stored sign-in credentials, or once the
-    # operator has typed a value into this run. An audit, an exploration and a benchmark stay
-    # read-only, and no mode ever lets a third party — analytics included — be written to.
+    # submissions must reach it; so must they once the operator has typed a value into this
+    # run, and for stored sign-in credentials on the mission's own domains. An audit, an
+    # exploration and a benchmark stay read-only otherwise, and no mode ever lets a third
+    # party — analytics included — be written to.
     if method in ('GET','HEAD','OPTIONS'): return True
-    own=(mission.get('mode')=='journey' or bool(mission.get('login_identifier')) or operator_supplied)
-    return own and allowed_url(url,mission)
+    if not allowed_url(url,mission):return False
+    if mission.get('mode')=='journey' or operator_supplied:return True
+    return bool(mission.get('login_identifier')) and urlsplit(url).hostname.lower() in own_hosts(mission)
 
 # Mistakes visitors make, each carried out as one action with no pause between its moves.
 BURSTS={'repeat-click':('double-click',),'click-back':('click','back'),'click-reload':('click','reload'),'back-forward':('back','forward')}

@@ -16,15 +16,23 @@
   its page URL when it differs from the observed page.
 - **Visitor mistakes as an action.** `burst` double-clicks a control, clicks and
   goes back or reloads at once, or goes back and forward at once, recording each
-  move and its timing.
+  move and its timing. The click does not wait for a slow page, so going back or
+  reloading cuts off a load still in flight. Web pages only.
+- **The HTML report keeps what was not verified.** Those items are taken from the
+  record, so they stay even when a stale AI summary is set aside.
 
 - **A local app can load from a second approved port.** When the mission's own
   local origin is approved, another approved `localhost` or loopback-address
   origin serves it too, such as an API that serves images or data on its own
   port. Its requests, navigation and a journey's writes all reach that origin,
-  whichever loopback name it uses. A second approved hostname still does not, because only the mission's
-  own hostname is held to the address it was checked at. A public mission never
-  reaches an approved local origin, and console ports stay protected.
+  whichever loopback name it uses. A second approved hostname still does not,
+  because only the mission's own hostname is held to the address it was checked
+  at. A public mission never reaches an approved local origin, and console ports
+  stay protected.
+- **Stored sign-in credentials stay on the mission's own site.** The password is
+  typed only on a page of the mission's own domains, and on an approved local
+  site only at its own origin, never on a competitor or another approved port.
+  The website's writes that sign-in allows reach only the mission's own domains.
 - **A blocked request says why, by origin.** Each refusal names the origin and,
   when it can be approved, the exact line to add to `local-sites.json` at its
   real path under `PEX_DATA`. The run summary repeats the most common reasons,

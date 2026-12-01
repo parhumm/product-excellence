@@ -330,22 +330,55 @@ def test_a_burst_is_a_known_mistake_held_to_the_click_checks():
 
 def test_a_burst_records_each_move_and_stops_at_the_first_it_cannot_make():
  import asyncio
- from unittest.mock import AsyncMock
+ from unittest.mock import AsyncMock,MagicMock
  from engine import runner
  m={**M,'mode':'journey'}
  loc=AsyncMock();loc.evaluate.return_value={'text':'Send','tag':'button'};page=AsyncMock()
+ page.expect_request=MagicMock()
  trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'repeat-click'},m))
  assert [t['move'] for t in trail]==['double-click'] and loc.dblclick.await_count==1 and trail[0]['result']=='done'
  trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-back'},m))
  assert [(t['move'],t['result']) for t in trail]==[('click','done'),('back','done')]
- page.go_back.assert_awaited_with(wait_until='commit')
- # The first move failing fails the action; a later one is recorded and ends the burst.
+ page.go_back.assert_awaited_with(wait_until='commit');loc.click.assert_awaited_with(no_wait_after=True)
+ # Cutting off the load the click started is the mistake itself, not a failure.
  page.reload.side_effect=RuntimeError('net::ERR_ABORTED')
  trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-reload'},m))
- assert trail[-1]['move']=='reload' and trail[-1]['result'].startswith('failed: ')
+ assert trail[-1]['result']=='done'
+ # The first move failing fails the action; a later one is recorded, scrubbed, and ends the burst.
+ page.reload.side_effect=RuntimeError('net::ERR_FAILED at http://x.test/?pw=hunter2')
+ trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-reload'},m,lambda t:t.replace('hunter2','{{password}}')))
+ assert trail[-1]['move']=='reload' and trail[-1]['result'].startswith('failed: ') and 'hunter2' not in trail[-1]['result']
  page.go_back.side_effect=RuntimeError('no history')
  with pytest.raises(RuntimeError):asyncio.run(runner.burst(page,loc,{'type':'burst','value':'back-forward'},m))
  assert runner.describe({'type':'burst','value':'click-back'},{'text':'Send','tag':'button'}).endswith('then go back at once')
+
+def test_click_back_interrupts_a_load_still_in_flight():
+ # A real browser: the click does not wait for a slow page, so going back cuts off its request.
+ import asyncio,threading,time
+ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+ from playwright.async_api import async_playwright
+ from engine import runner
+ hits=[]
+ class Slow(BaseHTTPRequestHandler):
+  def log_message(self,*a):pass
+  def do_GET(self):
+   hits.append(self.path)
+   if self.path=='/slow':time.sleep(3)
+   self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
+   self.wfile.write(b'<a id=go href=/slow>Go</a>')
+ server=ThreadingHTTPServer(('127.0.0.1',0),Slow);threading.Thread(target=server.serve_forever,daemon=True).start()
+ base=f'http://127.0.0.1:{server.server_port}'
+ async def go():
+  async with async_playwright() as p:
+   browser=await p.chromium.launch();page=await browser.new_page()
+   await page.goto(base+'/before');await page.goto(base+'/')
+   trail=await runner.burst(page,page.locator('#go'),{'type':'burst','value':'click-back'},{**M,'mode':'journey'})
+   await page.wait_for_load_state('networkidle',timeout=6000)  # as the runner does after every action
+   url=page.url;await browser.close();return trail,url
+ try:trail,url=asyncio.run(go())
+ finally:server.shutdown()
+ assert [(t['move'],t['result']) for t in trail]==[('click','done'),('back','done')]
+ assert '/slow' in hits and url==base+'/before' and trail[-1]['at_ms']<2500
 
 def test_the_review_sees_the_page_after_a_mistake_as_well_as_the_last_four():
  from engine.runner import review_observations

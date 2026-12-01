@@ -4,7 +4,7 @@ from jsonschema import ValidationError
 from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 from .store import ROOT,DATA,ARTIFACTS,save,get,all_records,now
-from .policy import (BURSTS,PASSWORD_PLACEHOLDER,allowed_url,allowed_hosts,own_hosts,action_allowed,mutation_allowed,network_allowed,scrub,
+from .policy import (BURSTS,PASSWORD_PLACEHOLDER,allowed_url,credential_origin,allowed_hosts,own_hosts,action_allowed,mutation_allowed,network_allowed,scrub,
                      redact,safe_url,origin,key_name,KEYS)
 from . import ai,netem,pricing,hub,store,policy
 from .pricing import tokens as count
@@ -104,21 +104,39 @@ SLOW_PAGE_MS=45000
 # An operator watching the run answers in a minute or two; the run's own deadline still wins.
 ASK_SECONDS=300
 # What the policy sees of a control at the moment it is actuated, not as it was observed.
-async def burst(page,loc,action,mission):
+async def started(page,click):
+    """Click without waiting for the page it opens, then wait at most a second for that page's request to
+    leave: the next move then interrupts a load in flight, however slowly the server answers. True if it left."""
+    clicked=False
+    try:
+        async with page.expect_request(lambda q:q.is_navigation_request() and q.frame==page.main_frame,timeout=1000):
+            await click;clicked=True
+    except Exception:
+        if not clicked:raise
+        return False
+    return True
+async def burst(page,loc,action,mission,hide=str):
     """Carry out a visitor's mistake: the moves of one BURSTS pattern with no pause between them, each with
     when it happened. A failure of the first move fails the action; a later one ends the burst and is recorded."""
-    trail=[];begun=time.monotonic()
+    trail=[];begun=time.monotonic();loading=False
     for move in BURSTS[action['value']]:
         try:
             if move in ('click','double-click') and trail and not await loc.is_visible():result='gone'
             elif move in ('click','double-click'):
                 permitted,why=action_allowed(action,mission,await loc.evaluate(LIVE))
                 if not permitted:raise StopRun(why)
-                await (loc.dblclick() if move=='double-click' else loc.click());result='done'
-            else:await getattr(page,{'back':'go_back','forward':'go_forward','reload':'reload'}[move])(wait_until='commit');result='done'
+                if move=='double-click':await loc.dblclick()
+                else:loading=await started(page,loc.click(no_wait_after=True))
+                result='done'
+            else:
+                try:await getattr(page,{'back':'go_back','forward':'go_forward','reload':'reload'}[move])(wait_until='commit')
+                except Exception as e:
+                    # The browser reports the load this move cut off as aborted; that is the mistake, not a failure.
+                    if not (loading and 'ERR_ABORTED' in str(e)):raise
+                result='done'
         except Exception as e:
             if not trail:raise
-            result='failed: '+cause(e)[:200]
+            result='failed: '+hide(cause(e))[:200]
         trail.append({'move':move,'at_ms':round((time.monotonic()-begun)*1000),'result':result})
         if result!='done':break
     return trail
@@ -150,11 +168,13 @@ def judged(outcome,reason,action,expect):
         if verdict=='not_established':return 'not_established','Expectation not established: '+reason
         if verdict!='met':return 'unmet','Expectation not met: '+reason
     return outcome,reason
+def aftermath(r):
+    """The page after each of the last two mistakes a burst made."""
+    return set([a['evidence_after'] for a in r['actions'] if a.get('burst') and a.get('evidence_after')][-2:])
 def review_observations(r):
     """The last four observations, and the page after each of the last two mistakes a burst made: its
     aftermath is the evidence even when the journey went on past it. The raw record keeps every observation."""
-    after=[a['evidence_after'] for a in r['actions'] if a.get('burst') and a.get('evidence_after')]
-    keep=set(after[-2:])|{o['id'] for o in r['observations'][-4:]}
+    keep=aftermath(r)|{o['id'] for o in r['observations'][-4:]}
     return [o for o in r['observations'] if o['id'] in keep]
 def summary_record(narrative,rejected=()):
     """The AI narrative as stored. It names the findings already rejected when it was written: a reader
@@ -820,6 +840,7 @@ class Runner:
                             if kind in ('click','choose'):await loc.click()
                             elif kind=='type':
                                 if action['value']==PASSWORD_PLACEHOLDER:
+                                    if not credential_origin(page.url,m):raise StopRun("The stored sign-in password is typed only on the mission's own site, and this page is on "+(urlsplit(page.url).netloc or 'another origin'))
                                     if not sign_in_password:raise StopRun('Sign-in password is not stored for this mission; edit the mission and enter it again')
                                     await loc.fill(sign_in_password)
                                 else:await loc.fill(action['value'][:1000])
@@ -855,7 +876,7 @@ class Runner:
                         elif kind=='wait':await page.wait_for_timeout(2000)
                         elif kind=='burst':
                             if BURSTS[action['value']][0]!='back' and not loc:raise ValueError('AI target does not exist in the current observation')
-                            action['burst']=await burst(page,loc,action,m)
+                            action['burst']=await burst(page,loc,action,m,hide)
                         action['status']='executed';rejections=0
                     except StopRun as e:
                         await reject_action(action,hide(str(e)))
@@ -931,8 +952,8 @@ class Runner:
                 issue_catalog=[{'issue_key':f.get('rule') or f.get('issue_key') or ('legacy-'+f['fingerprint']),'pillar':f['pillar'],'url':f.get('url'),'title':f['title'],'observed':f.get('observed')} for f in (previous or {}).get('findings',[]) if f.get('rule') or f.get('issue_key') or f.get('source')=='ai']
                 review_obs=review_observations(r);comparison=''
                 if m['mode']=='benchmark':
-                    # One observation per site, so the comparison sees every site and not just the last one.
-                    per_site={s['evidence_id'] for s in r.get('sites',[])}
+                    # One observation per site, so the comparison sees every site and not just the last one, and the page after a mistake.
+                    per_site={s['evidence_id'] for s in r.get('sites',[])}|aftermath(r)
                     review_obs=[o for o in r['observations'] if o['id'] in per_site]
                     mine=', '.join(sorted(own_hosts(m)))
                     comparison=('This run compared '+m['url']+' with the competitors '+', '.join(m['competitors'])+' on the same question. '

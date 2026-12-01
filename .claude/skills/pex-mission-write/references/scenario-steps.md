@@ -12,9 +12,9 @@ Every step is exactly one of these five, plus an optional `name` used only as a 
   `expect: "…"` to say what the page must show once it is reached: the AI worker judges it, and a goal
   reached short of it fails and becomes a P2 finding, and the steps after it still run. When the
   evidence cannot show it either way, such as a tooltip that never opened, the step is a coverage gap,
-  not a failure. A goal that does not reach its outcome stops every step after it. A goal can ask the
-  worker to make a visitor's mistake, such as a double submit or going back mid-load; it does so in
-  one `burst` action.
+  not a failure. A goal that does not reach its outcome stops every step after it. On a web page, a
+  goal can ask the worker to make a visitor's mistake, such as a double submit or going back
+  mid-load; it does so in one `burst` action. An Android goal has no `burst`.
 - `check: {<one fact>, within: N}` — the fact has to become true once inside N seconds. Default 10.
 - `hold: {<one fact>, for: N}` — the fact has to stay true across the whole N seconds.
 - `event: {<one operation>}` — something done to the device or the page rather than to the app.

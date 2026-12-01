@@ -64,6 +64,18 @@ def test_a_second_approved_loopback_origin_serves_an_approved_local_mission(appr
         assert not policy.mutation_allowed('POST', other, {**m, 'mode': 'audit'})
     assert not policy.allowed_url('http://127.0.0.1:9002/api', m)
     assert not policy.allowed_url('http://other.local/', m)
+    # Stored credentials write only to the mission's own domains, and the password is typed only on its own origin.
+    signed = {**m, 'mode': 'audit', 'login_identifier': 'tester@example.test'}
+    assert policy.mutation_allowed('POST', 'http://localhost:3000/login', signed)
+    assert not policy.mutation_allowed('POST', 'http://127.0.0.1:9000/api', signed)
+    assert policy.credential_origin('http://localhost:3000/login', signed)
+    for other in ['http://127.0.0.1:9000/login', 'http://localhost:8085/login']:
+        assert not policy.credential_origin(other, signed)
+    rival = {'url': 'https://shop.example/', 'allowed_domains': [], 'competitors': ['https://rival.example/'],
+             'login_identifier': 'tester@example.test'}
+    assert policy.credential_origin('https://www.shop.example/login', rival)
+    assert not policy.credential_origin('https://rival.example/login', rival)
+    assert not policy.mutation_allowed('POST', 'https://rival.example/login', rival)
     # The same holds for a mission on an approved hostname.
     named = {'url': 'http://shop-test.local/', 'allowed_domains': []}
     approval.write_text(json.dumps(['http://shop-test.local', 'http://localhost:8085', 'http://other.local',

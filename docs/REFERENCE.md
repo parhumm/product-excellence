@@ -167,7 +167,7 @@ A missing fact reports what was there instead. When a JSON-LD block on the page 
 
 `text_match` is a regular expression, up to 300 characters, for text that changes by design: a date, a count, a relative time. `text_match: 'Updated (\d+ days? ago|today)'` passes on any day, and the observed line quotes the text that matched. `\d` matches a digit in any script (Latin, Arabic-Indic, Persian, Devanagari and others), so one pattern covers localized numerals. Matching is case-sensitive unless the pattern starts with `(?i)`. In YAML, put a pattern that holds a backslash in single quotes: inside double quotes a backslash starts an escape. A pattern that does not compile is refused when the mission is saved. One that takes longer than 2 seconds on the page is stopped, and the step is unavailable.
 
-A text fact reads up to 200,000 characters of the page or region. On a longer page, text found in that part counts as usual. Text not found there makes the step unavailable, never absent or failed, and the observed line says how much was read, for example "not found in the first 200000 of 231208 characters of page text; the rest was not read".
+A text fact reads up to 200,000 characters of the page or region. On a longer page, `text` found in that part counts as usual. Text not found there makes the step unavailable, never absent or failed, and the observed line says how much was read, for example "not found in the first 200000 of 231208 characters of page text; the rest was not read". A `text_match` on such a read is unavailable even when it matches, because a pattern can depend on the text that follows its match.
 
 Three modifiers apply to any fact. `policy: unknown` marks a behaviour nobody has confirmed: it is recorded as an observation with severity `info`, deducts nothing, blocks nothing, and can never be required. `severity` defaults to P2. `required` defaults to true under confirmed policy; a required failure or a required measurement that could not be established stops the steps that depend on it, and each skipped step names the step that stopped it. Set `required: false` on a check whose failure should be reported without stopping the rest.
 
@@ -209,10 +209,11 @@ sign in to at least one AI CLI.
 A fresh installation keeps its records in SQLite at `data/records.db`. Three
 environment variables change where things live and which port is used:
 `DATABASE_URL` selects the database, `PEX_DATA` moves the data directory and
-`PEX_PORT` moves the service off 8741. The launcher keeps the records in
-`PEX_DATA` too, so `PEX_PORT` and `PEX_DATA` alone start a second, isolated
-console beside the running one, for example a newer version under test. Point
-the CLI at it with `--url`:
+`PEX_PORT` moves the service off 8741. With `DATABASE_URL` unset, the launcher
+keeps the records in `PEX_DATA` too, so `PEX_PORT` and `PEX_DATA` alone start a
+second, isolated console beside the running one, for example a newer version
+under test. A new data directory starts on SQLite. Point the CLI at it with
+`--url`:
 
 ```bash
 PEX_PORT=8742 PEX_DATA=$PWD/tmp/data ./start.command

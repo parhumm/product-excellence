@@ -291,6 +291,11 @@ def test_an_info_observation_is_reported_as_a_note_not_as_open_work():
  assert 'No open findings were recorded.' in summary['facts'] and '1 informational note, kept with the findings; no action needed.' in summary['facts']
  assert summary['top_findings']==[] and summary['next_steps']==['No follow-up is outstanding from this run.']
  assert facts({**base,'findings':[info]})['open']=='none recorded; 1 informational note'
+ # An AI narrative that asks for action on the note alone does not reopen it.
+ told=executive_summary({**base,'findings':[info],'ai_summary':{'summary':'It works.','next_steps':['Assign an owner to this finding.']}})
+ assert told['next_steps']==['No follow-up is outstanding from this run.']
+ gap=executive_summary({**base,'findings':[info],'coverage':{'functionality':{'status':'unavailable'}},'ai_summary':{'next_steps':['Rerun it.']}})
+ assert gap['next_steps']==['Rerun it.']
  # Real work beside the note is still counted, listed and assigned.
  work=executive_summary({**base,'findings':[info,{**info,'id':'p','severity':'P2'}]})
  assert 'Open findings: 1 P2.' in work['facts'] and [f['id'] for f in work['top_findings']]==['p']

@@ -297,6 +297,15 @@ async def test_a_read_that_stopped_short_never_proves_text_is_absent():
     # What was read still counts: text found before the cut is there.
     assert [r['status'] for r in await play([{'check':{'text':'Terms','within':1,'required':False}},
                                              {'check':{'text_absent':'Terms','within':1}}],long())]==['passed','failed']
+    # A pattern is different: an end anchor matches where the read stopped, though more text follows there.
+    edge=(await play([{'check':{'text_match':r'Terms\.\s*$','within':1}}],long()))[0]
+    assert edge['status']=='unavailable' and 'a pattern can depend on the text that follows' in edge['reason']
+
+def test_the_nearest_text_hint_stays_fast_on_a_long_repetitive_page():
+    page='ab'*100000
+    began=time.monotonic()
+    line=engine.missing('ba'*150,page,None)
+    assert time.monotonic()-began<0.5 and line.endswith('closest: «'+('ba'*160)+'»')
 
 async def test_a_pattern_matches_text_that_changes_by_design():
     steps=[{'check':{'text_match':r'New · (\d+ days? ago|today)','within':1}},

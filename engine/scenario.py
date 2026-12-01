@@ -4,7 +4,7 @@ Everything here is measurement: no AI, no storage and no release policy. The cal
 supplies the adapter, a goal callback, an operator pause callback and one absolute
 monotonic deadline that the whole run shares.
 """
-import asyncio, difflib, json, sys, time
+import asyncio, json, sys, time
 from . import store
 from .contracts import EVENTS, ORACLES, WEB_ORACLES, one_operation
 from .policy import allowed_url
@@ -140,14 +140,26 @@ def extent(haystack,scope,cut):
     total=f" of {cut['total']}" if cut.get('total') else ''
     return f"the first {cut['read']}{total} characters of {where}; the rest was not read"
 
+def closest(haystack,wanted,shortest):
+    """Where the longest piece of wanted, at least shortest long, first appears in haystack, as
+    (position in haystack, position in wanted), or None. Each try is a C substring search, so a long
+    repetitive page costs milliseconds where a pure-Python longest-match took seconds."""
+    best=None;low,high=shortest,len(wanted)
+    while low<=high:
+        size=(low+high)//2
+        hit=next(((at,i) for i in range(len(wanted)-size+1) if (at:=haystack.find(wanted[i:i+size]))>=0),None)
+        if hit:best=hit;low=size+1
+        else:high=size-1
+    return best
+
 def missing(wanted,haystack,scope,cut=None):
     """Why a text was not found, with the nearest stretch of text when there is one."""
     line=f'«{wanted[:200]}» not found in '+extent(haystack,scope,cut)
     # A short screen is shown whole; on a long one its top says nothing, so the nearest stretch is shown.
     if len(haystack.strip())<=300:return line+(f': «{" ".join(haystack.split())}»' if haystack.strip() else '')
-    match=difflib.SequenceMatcher(None,haystack,wanted,autojunk=False).find_longest_match(0,len(haystack),0,len(wanted))
-    if match.size>=max(3,len(wanted)//3):
-        start=max(0,match.a-match.b);line+=f'; closest: «{haystack[start:start+len(wanted)+20].strip()}»'
+    hit=closest(haystack,wanted,max(3,len(wanted)//3))
+    if hit:
+        start=max(0,hit[0]-hit[1]);line+=f'; closest: «{haystack[start:start+len(wanted)+20].strip()}»'
     return line
 
 async def search(pattern,haystack):
@@ -241,7 +253,10 @@ async def read(device,oracle,cursor,memo):
     if kind=='text_match':
         pattern=oracle['text_match'];span,why=await search(pattern,haystack)
         if why:return None,{**detail,'observed':why}
-        if span:return True,{**detail,'observed':f'«{haystack[span[0]:span[1]][:200]}» matches «{pattern}»'}
+        # A pattern can depend on what follows its match (an end anchor, a word boundary, a lookahead),
+        # so on a read that stopped short even a match proves nothing.
+        if span:return (None if cut else True),{**detail,'observed':f'«{haystack[span[0]:span[1]][:200]}» matches «{pattern}»'
+                       +(f' in {extent(haystack,scope,cut)}; a pattern can depend on the text that follows' if cut else '')}
         return (None if cut else False),{**detail,'observed':f'Nothing matches «{pattern}» in '+extent(haystack,scope,cut)}
     wanted=oracle['text'] if kind=='text' else oracle['text_absent']
     present=wanted in haystack

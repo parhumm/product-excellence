@@ -13,9 +13,12 @@ fi
 
 if [ ! -x .venv/bin/python ]; then ./scripts/setup.sh; fi
 # PEX_DATA moves the whole installation, records included, so a second console beside this
-# one shares nothing with it. A relative path is read from this folder, as the app reads it.
+# one shares nothing with it unless DATABASE_URL is set. A relative path is read from this
+# folder, as the app reads it.
 DATA="${PEX_DATA:-data}"
 case "$DATA" in /*) ;; *) DATA="$PWD/$DATA" ;; esac
+# A database address would read everything after a ? as options and keep the records elsewhere.
+case "$DATA" in *'?'*) echo "PEX_DATA cannot contain '?': $DATA"; exit 1 ;; esac
 export PEX_DATA="$DATA"
 mkdir -p "$DATA"
 

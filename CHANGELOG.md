@@ -6,7 +6,9 @@
   `text_match` fact reads up to 200,000 characters of the page or region, not
   the first 14,000. When a read still stops short, text not found there makes
   the step unavailable and says how much was read; it is never reported absent
-  or failed on a partial read.
+  or failed on a partial read. A pattern match on such a read is unavailable
+  too. The nearest-text hint on a failed check now takes milliseconds on a long
+  page.
 - **`text_match` checks text that changes by design.** A regular expression,
   such as `'Updated (\d+ days? ago|today)'`, passes on any matching date, count
   or relative time; `\d` matches digits in any script. A pattern that does not
@@ -15,11 +17,13 @@
 - **Informational notes are not open work.** An `info` finding outside a
   scenario step no longer counts toward the gate, the open-finding totals, the
   owner's next steps or the top findings. The summary and report count it as a
-  note. The review prompt asks for working behaviour in the summary, not as a
+  note, and a clean run with notes alone has no follow-up, whatever the AI
+  narrative suggests. The review prompt asks for working behaviour in the summary, not as a
   finding.
 - **`start.command` keeps the records in `PEX_DATA`.** The SQLite database and
   the local PostgreSQL cluster follow `PEX_DATA`, so `PEX_PORT` and `PEX_DATA`
-  start a second, isolated console.
+  start a second, isolated console when `DATABASE_URL` is unset. A `PEX_DATA`
+  path containing `?` is refused.
 - **Documented:** how `in: {selector}` reads several matches, and a complete
   mission file with every default, checked by a test.
 

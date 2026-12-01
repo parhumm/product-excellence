@@ -156,7 +156,8 @@ def executive_summary(run):
     if gaps:facts.append('Not evaluated: '+', '.join(gaps)+'.')
     if run.get('evaluation_error'):facts.append('AI evaluation incomplete: '+str(run['evaluation_error']))
     if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.')
-    steps=[str(s).strip() for s in (narrative.get('next_steps') or []) if str(s).strip()][:5]
+    # Notes alone on a clean run leave nothing to do, whatever the narrative suggests for them.
+    steps=[] if notes and gate(run)=='pass' else [str(s).strip() for s in (narrative.get('next_steps') or []) if str(s).strip()][:5]
     if not steps:
         if any(f.get('verifier_status') in ('UNCONFIRMED','PROBABLE') for f in open_findings):steps.append('Replay this run to confirm the findings a critic has not confirmed.')
         if any(not f.get('owner') for f in open_findings):steps.append('Assign an owner to each open finding.')

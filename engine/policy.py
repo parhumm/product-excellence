@@ -67,20 +67,44 @@ def origin(url):
         return u.scheme,u.hostname.lower(),port
     except ValueError:return None
 
-def approved_local_site(url,mission):
-    """Machine-local approval of one exact origin; missions and imports cannot grant it."""
-    target=origin(url)
-    if not target or target!=origin(mission.get('url','')) or target[2] in CONSOLE_PORTS:return False
+def approved_origins():
+    """The exact origins approved on this machine; an unreadable or invalid file approves none."""
     try:
         entries=json.loads(LOCAL_SITES.read_text())
-        if not isinstance(entries,list):return False
-        for entry in entries:
-            if not isinstance(entry,str):continue
-            u=urlsplit(entry)
-            if u.path not in ('','/') or u.query or u.fragment:continue
-            if origin(entry)==target:return True
-    except (OSError,ValueError):pass
-    return False
+        if not isinstance(entries,list):return set()
+        return {origin(e) for e in entries if isinstance(e,str) and (u:=urlsplit(e)).path in ('','/') and not u.query and not u.fragment}-{None}
+    except (OSError,ValueError):return set()
+
+def loopback_name(host):
+    """localhost or a loopback address: no resolver can send the browser elsewhere for it."""
+    if host=='localhost':return True
+    try:return ipaddress.ip_address(host).is_loopback
+    except ValueError:return False
+
+def approved_local_site(url,mission):
+    """Machine-local approval of exact origins; missions and imports cannot grant it. The mission's own
+    origin must be approved. Another approved origin serves it too, such as a development API on its own
+    port, when that origin is localhost or a loopback address: only the mission's own hostname is held
+    to the address it was checked at, so a second approved hostname is not reached."""
+    target,own=origin(url),origin(mission.get('url',''))
+    if not target or not own or target[2] in CONSOLE_PORTS or own[2] in CONSOLE_PORTS:return False
+    approved=approved_origins()
+    return own in approved and target in approved and (target==own or loopback_name(target[1]))
+
+def refusal(url,mission,found):
+    """Why a request to a non-public address is refused, naming its origin and what would approve it."""
+    target=origin(url)
+    if not target:return 'Private address blocked'
+    scheme,host,port=target
+    name=f"{scheme}://{'['+host+']' if ':' in host else host}"+('' if port==(443 if scheme=='https' else 80) else f':{port}')
+    if port in CONSOLE_PORTS:return f"{name} is this console's own port, which is never tested"
+    try:local=bool(found) and all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in found)
+    except ValueError:local=False
+    if not local:return f'{name} resolves to a private network address. Only a loopback test origin can be approved, in {LOCAL_SITES}'
+    if target!=origin(mission.get('url','')):
+        if not approved_local_site(mission.get('url',''),mission):return f'{name} is a local site, reached only by a mission that starts on an approved local site'
+        if not loopback_name(host):return f"{name} is a local hostname. Besides the mission's own origin, only localhost or a loopback address can be approved"
+    return f'{name} is a local site that is not approved on this machine. Add "{name}" to {LOCAL_SITES} and start the run again'
 
 def network_allowed(url,mission,addresses):
     """Approval reaches only loopback, never another private network or metadata service."""
@@ -99,8 +123,9 @@ def allowed_url(url, mission):
     except ValueError:return False
     if u.scheme not in ('http','https') or not u.hostname or u.username or u.password: return False
     h=u.hostname.lower(); base=(urlsplit(mission['url']).hostname or '').lower()  # an Android mission may have no deep link
-    if h not in allowed_hosts(mission): return False
+    # An exact approval may name a second loopback origin under another hostname, such as 127.0.0.1 beside localhost.
     if approved_local_site(url,mission):return True
+    if h not in allowed_hosts(mission): return False
     if h in ('localhost','127.0.0.1','::1'):
         return base in ('localhost','127.0.0.1','::1') and port==urlsplit(mission['url']).port and (u.path=='/demo' or u.path.startswith('/demo/'))
     try:
@@ -108,18 +133,36 @@ def allowed_url(url, mission):
     except ValueError: pass
     return True
 
+def credential_origin(url, mission):
+    """Where the stored sign-in password may be typed: a page on the mission's own domains, never a
+    competitor's, and on a local site only the mission's own origin: another scheme or port there is another service."""
+    target,home=origin(url),origin(mission.get('url',''))
+    if not target or target[1] not in own_hosts(mission):return False
+    local=not home or loopback_name(home[1]) or loopback_name(target[1]) or approved_local_site(mission['url'],mission)
+    return target==home or not local
+
 def mutation_allowed(method, url, mission, operator_supplied=False):
     # A journey operates the website the way a person would, so the website's own form
-    # submissions must reach it; so must they for stored sign-in credentials, or once the
-    # operator has typed a value into this run. An audit, an exploration and a benchmark stay
-    # read-only, and no mode ever lets a third party — analytics included — be written to.
+    # submissions must reach it; so must they once the operator has typed a value into this
+    # run, and for stored sign-in credentials on the mission's own domains. An audit, an
+    # exploration and a benchmark stay read-only otherwise, and no mode ever lets a third
+    # party — analytics included — be written to.
     if method in ('GET','HEAD','OPTIONS'): return True
-    own=(mission.get('mode')=='journey' or bool(mission.get('login_identifier')) or operator_supplied)
-    return own and allowed_url(url,mission)
+    if not allowed_url(url,mission):return False
+    if mission.get('mode')=='journey' or operator_supplied:return True
+    return bool(mission.get('login_identifier')) and urlsplit(url).hostname.lower() in own_hosts(mission)
+
+# Mistakes visitors make, each carried out as one action with no pause between its moves.
+BURSTS={'repeat-click':('double-click',),'click-back':('click','back'),'click-reload':('click','reload'),'back-forward':('back','forward')}
 
 def action_allowed(action, mission, target=None, controls=None):
     kind=action.get('type')
-    if kind not in ('click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish'): return False,'Unsupported action'
+    if kind not in ('click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish','burst'): return False,'Unsupported action'
+    if kind=='burst':
+        moves=BURSTS.get(action.get('value'))
+        if not moves:return False,'burst value must be one of '+', '.join(BURSTS)
+        if moves[0] not in ('click','double-click'):return True,''
+        kind='click'  # a burst that clicks is held to every click check
     if kind=='choose':
         # A choice is only a choice when the screen really offers several ways on, each one a
         # control the operator can be shown and the worker can then actuate.

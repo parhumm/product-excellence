@@ -1,4 +1,5 @@
 """Shared outcome rules used by the worker, reports and release comparisons."""
+from collections import Counter
 # Deductions for the per-pillar rating. They express recorded severity, not measured
 # business impact, so the basis text below travels with every score.
 WEIGHT={'P0':40,'P1':40,'P2':15,'P3':5,'info':0}
@@ -136,9 +137,18 @@ def _severity_rank(f):
     severity=f.get('severity')
     return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
 
+def current_narrative(run):
+    """The AI narrative, while it still matches the critics' decisions. It records the findings already
+    rejected when it was written; once that differs, it may advise on a claim the evidence did not support."""
+    told=run.get('ai_summary') or {}
+    rejected={f.get('id') for f in run.get('findings') or [] if f.get('verifier_status')=='REJECTED'}
+    return told if rejected==set(told.get('rejected') or []) else {}
+
 def executive_summary(run):
     """A reader-level report. Facts are deterministic; only the narrative may come from AI."""
-    narrative=run.get('ai_summary') or {}
+    narrative=current_narrative(run);set_aside=bool(run.get('ai_summary')) and not narrative
+    # What the run could not establish holds whatever the critics decided, so it outlives a set-aside narrative.
+    unverified=[str(s).strip()[:300] for s in ((run.get('ai_summary') or {}).get('unverified') or []) if str(s).strip()][:5]
     rating=run.get('scores') or scores(run)
     overall=rating.get('overall') or {}
     open_findings=to_act_on(actionable(run));notes=len(actionable(run))-len(open_findings)
@@ -155,7 +165,10 @@ def executive_summary(run):
     if notes:facts.append(f"{notes} informational note{'s' if notes>1 else ''}, kept with the findings; no action needed.")
     if gaps:facts.append('Not evaluated: '+', '.join(gaps)+'.')
     if run.get('evaluation_error'):facts.append('AI evaluation incomplete: '+str(run['evaluation_error']))
-    if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.')
+    if run.get('policy_blocked_requests'):
+        # The reasons name the origin and what would approve it, so a reader can tell a harness limit from a site fault.
+        why=Counter(str(b['reason']) for b in run.get('blocked_request_log') or [] if b.get('reason')).most_common(2)
+        facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.'+''.join(f' {n}: {r}.' for r,n in why))
     # Notes alone on a clean run leave nothing to do, whatever the narrative suggests for them.
     steps=[] if notes and gate(run)=='pass' else [str(s).strip() for s in (narrative.get('next_steps') or []) if str(s).strip()][:5]
     if not steps:
@@ -163,13 +176,16 @@ def executive_summary(run):
         if any(not f.get('owner') for f in open_findings):steps.append('Assign an owner to each open finding.')
         if gaps:steps.append('Evaluate the remaining pillars: '+', '.join(gaps)+'.')
         if run.get('evaluation_error'):steps.append('Read the AI evaluation error, then rerun the evaluation.')
+        if unverified:steps.append('Cover what this run did not verify, listed under unverified, in a further run.')
         steps=steps or ['No follow-up is outstanding from this run.']
     return {'headline':str(narrative.get('headline') or plain_headline(run))[:200],
             'summary':str(narrative.get('summary') or ' '.join(facts))[:2000],
             'facts':facts,
             'top_findings':[{'id':f.get('id'),'title':f.get('title'),'severity':f.get('severity'),'pillar':f.get('pillar'),'verifier_status':f.get('verifier_status'),'evidence_id':f.get('evidence_id')} for f in sorted(open_findings,key=_severity_rank)[:5]],
-            'coverage_gaps':gaps,'next_steps':steps,
-            'source':'AI narrative with deterministic facts' if narrative.get('summary') else 'Deterministic; no AI narrative in this run'}
+            'coverage_gaps':gaps,'next_steps':steps,'unverified':unverified,
+            'source':('AI narrative with deterministic facts' if narrative.get('summary') else
+                      'Deterministic; the AI narrative was set aside because a critic decision changed after it was written' if set_aside else
+                      'Deterministic; no AI narrative in this run')}
 
 def sync_findings(project_id,updates,skip=()):
     """One issue has one review state. Write it to every finished run of the workspace that recorded it.

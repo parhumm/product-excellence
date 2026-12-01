@@ -87,7 +87,8 @@ def test_run_transition_artifacts_and_deletion(hub_client,tmp_path):
 
 def test_boundary_limits(hub_client,monkeypatch):
     c=hub_client;p=workspace(c)
-    assert c.post('/hub/admin/workspaces',auth=('admin',ADMIN),headers={'X-PEX-Request':''},json={}).status_code==403
+    refused=c.post('/hub/admin/workspaces',auth=('admin',ADMIN),headers={'X-PEX-Request':''},json={})
+    assert refused.status_code==403 and 'X-PEX-Request: 1' in refused.json()['detail']
     assert c.post('/hub/admin/workspaces',auth=('admin',ADMIN),headers={'Origin':'https://hostile.example'},json={}).status_code==403
     monkeypatch.setattr(server,'JSON_LIMIT',10)
     assert c.post('/hub/admin/workspaces',content=b'x'*11).status_code==413

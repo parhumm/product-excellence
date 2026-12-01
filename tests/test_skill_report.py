@@ -127,6 +127,15 @@ def test_the_standard_limits_survive_a_narrative_that_adds_its_own(run_folder):
     assert 'The site was mid-migration that week.' in page
 
 
+def test_what_the_run_did_not_verify_survives_a_set_aside_narrative(run_folder):
+    data = record()
+    data['findings'][0]['verifier_status'] = 'REJECTED'
+    data['ai_summary'] = {'headline': 'Stale', 'rejected': [], 'unverified': ['Tooltip placement was never opened.']}
+    (run_folder / 'run.json').write_text(json.dumps(data))
+    page = build(run_folder, narrative())
+    assert 'Not verified in this run: Tooltip placement was never opened.' in page
+
+
 def test_findings_the_reader_need_not_act_on_are_not_counted_as_open(tmp_path, monkeypatch):
     # engine/outcomes.py:actionable drops these two; the score table already does.
     data = record()

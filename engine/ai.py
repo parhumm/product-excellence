@@ -5,7 +5,7 @@ from .store import DATA
 from . import pricing
 
 ACTION_SCHEMA={'type':'object','properties':{
-    'type':{'type':'string','enum':['click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish']},
+    'type':{'type':'string','enum':['click','type','focus','select','forward','press','scroll','open','back','reload','wait','ask','choose','finish','burst']},
     'target':{'type':'string'},'value':{'type':'string'},'reason':{'type':'string'},
     # Only `choose` names several controls; every other action sends an empty list.
     'options':{'type':'array','items':{'type':'string'}},
@@ -16,7 +16,8 @@ FINDING_PROPERTIES['issue_key'].update(pattern=r'^[a-z0-9]+(?:-[a-z0-9]+)*$',max
 FINDING_PROPERTIES['pillar']['enum']=['functionality','cro','seo_aeo','ux_ui','performance']
 FINDING_PROPERTIES['classification']['enum']=['defect','risk','opportunity','observation']
 FINDING_PROPERTIES['severity']['enum']=['P1','P2','P3','info']
-SUMMARY_PROPERTIES={'headline':{'type':'string'},'summary':{'type':'string'},'next_steps':{'type':'array','items':{'type':'string'}}}
+SUMMARY_PROPERTIES={'headline':{'type':'string'},'summary':{'type':'string'},'next_steps':{'type':'array','items':{'type':'string'}},
+                    'unverified':{'type':'array','items':{'type':'string'}}}
 SUMMARY_SCHEMA={'type':'object','properties':SUMMARY_PROPERTIES,'required':list(SUMMARY_PROPERTIES),'additionalProperties':False}
 BENCHMARK_PROPERTIES={'url':{'type':'string'},'observed':{'type':'string'},'strengths':{'type':'string'},'weaknesses':{'type':'string'},'rank':{'type':'integer'}}
 BENCHMARK_SCHEMA={'type':'array','items':{'type':'object','properties':BENCHMARK_PROPERTIES,'required':list(BENCHMARK_PROPERTIES),'additionalProperties':False}}

@@ -203,6 +203,10 @@ def test_replay_threshold_and_triage(client,severity,verifier,status,expected):
     asyncio.run(service.runner.after_run(r['id']))
     assert bool(store.get('run',r['id']).get('automatic_replay_id')) is expected
 
+def test_a_write_without_the_request_header_names_it(client):
+    refused=client.post('/api/missions',headers={'X-PEX-Request':''},json={})
+    assert refused.status_code==403 and 'X-PEX-Request: 1' in refused.json()['detail']
+
 def test_replay_uses_original_network_snapshot(client):
     m=mission(client)
     r=client.post('/api/runs',json={'mission_id':m['id']}).json()

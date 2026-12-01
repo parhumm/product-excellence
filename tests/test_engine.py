@@ -149,7 +149,7 @@ def test_ai_schema_requires_stable_issue_key():
  from engine.ai import EVAL_SCHEMA
  from jsonschema import validate,ValidationError
  f=dict(title='Different title',pillar='seo_aeo',classification='risk',severity='P2',observed='noindex',expected='Indexable',recommendation='Check robots',evidence_id='step-000')
- summary={'headline':'One page is not indexable','summary':'The homepage asks search engines not to index it.','next_steps':['Confirm the robots directive']}
+ summary={'headline':'One page is not indexable','summary':'The homepage asks search engines not to index it.','next_steps':['Confirm the robots directive'],'unverified':[]}
  with pytest.raises(ValidationError):validate({'benchmark':[],'findings':[f],'executive_summary':summary},EVAL_SCHEMA)
  validate({'benchmark':[],'findings':[{**f,'issue_key':'noindex'}],'executive_summary':summary},EVAL_SCHEMA)
  with pytest.raises(ValidationError):validate({'benchmark':[],'findings':[{**f,'issue_key':'A prose title!'}],'executive_summary':summary},EVAL_SCHEMA)
@@ -259,6 +259,20 @@ def test_executive_summary_states_facts_and_marks_its_source():
  # Even with a narrative, the deterministic facts stay attached to the report.
  assert 'Overall score 68 of 100 across 2 of 3 selected pillars.' in narrated['facts']
 
+def test_a_narrative_written_before_a_rejection_is_set_aside():
+ from engine.outcomes import executive_summary
+ told={'headline':'Raise contrast','summary':'Contrast is low.','next_steps':['Raise contrast'],'unverified':['Dark mode was not tried']}
+ # A record from before narratives named their rejections: any rejection now means the narrative predates it.
+ run=run_fixture(ai_summary=told)
+ run['findings'][2]['verifier_status']='REJECTED'
+ old=executive_summary(run)
+ assert 'set aside' in old['source'] and old['headline']!='Raise contrast' and 'Raise contrast' not in old['next_steps']
+ assert old['unverified']==['Dark mode was not tried'] and any('not verify' in s for s in old['next_steps'])
+ assert old['coverage_gaps']==['cro']
+ # Written after that rejection, the same narrative stands.
+ current=executive_summary({**run,'ai_summary':{**told,'rejected':['c']}})
+ assert current['headline']=='Raise contrast' and current['source'].startswith('AI')
+
 B={'url':'https://www.example.com','allowed_domains':['example.com'],'mode':'benchmark',
    'competitors':['https://example.org','https://example.net']}
 def test_benchmark_opens_competitors_but_owns_only_its_site():
@@ -305,3 +319,78 @@ def test_a_different_colour_scheme_makes_runs_incomparable():
  a={'id':'a','mission':{'browser':'chromium','goal':'g','color_scheme':'dark'},'findings':[],'observations':[]}
  b={'id':'b','mission':{'browser':'chromium','goal':'g'},'findings':[],'observations':[]}
  assert compare_runs(a,b)['mismatches']==['color_scheme'] and compare_runs(a,{**a,'id':'c'})['compatible']
+
+def test_a_burst_is_a_known_mistake_held_to_the_click_checks():
+ assert action_allowed({'type':'burst','value':'repeat-click','target':'pex-1'},M,{'text':'Save','tag':'button'})[0]
+ assert action_allowed({'type':'burst','value':'back-forward'},M)[0]
+ ok,why=action_allowed({'type':'burst','value':'triple-click'},M,{'text':'Save'})
+ assert not ok and 'repeat-click' in why
+ assert not action_allowed({'type':'burst','value':'click-reload'},M,{'text':'Place order'})[0]
+ assert 'Missing current target' in action_allowed({'type':'burst','value':'click-back'},M)[1]
+
+def test_a_burst_records_each_move_and_stops_at_the_first_it_cannot_make():
+ import asyncio
+ from unittest.mock import AsyncMock,MagicMock
+ from engine import runner
+ m={**M,'mode':'journey'}
+ loc=AsyncMock();loc.evaluate.return_value={'text':'Send','tag':'button'};page=AsyncMock()
+ page.expect_request=MagicMock()
+ trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'repeat-click'},m))
+ assert [t['move'] for t in trail]==['double-click'] and loc.dblclick.await_count==1 and trail[0]['result']=='done'
+ trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-back'},m))
+ assert [(t['move'],t['result']) for t in trail]==[('click','done'),('back','done')]
+ page.go_back.assert_awaited_with(wait_until='commit');loc.click.assert_awaited_with(no_wait_after=True)
+ # Cutting off the load the click started is the mistake itself, not a failure.
+ page.reload.side_effect=RuntimeError('net::ERR_ABORTED')
+ trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-reload'},m))
+ assert trail[-1]['result']=='done'
+ # The first move failing fails the action; a later one is recorded, scrubbed, and ends the burst.
+ page.reload.side_effect=RuntimeError('net::ERR_FAILED at http://x.test/?pw=hunter2')
+ trail=asyncio.run(runner.burst(page,loc,{'type':'burst','value':'click-reload'},m,lambda t:t.replace('hunter2','{{password}}')))
+ assert trail[-1]['move']=='reload' and trail[-1]['result'].startswith('failed: ') and 'hunter2' not in trail[-1]['result']
+ page.go_back.side_effect=RuntimeError('no history')
+ with pytest.raises(RuntimeError):asyncio.run(runner.burst(page,loc,{'type':'burst','value':'back-forward'},m))
+ assert runner.describe({'type':'burst','value':'click-back'},{'text':'Send','tag':'button'}).endswith('then go back at once')
+
+def test_click_back_interrupts_a_load_still_in_flight():
+ # A real browser: the click does not wait for a slow page, so going back cuts off its request.
+ import asyncio,threading,time
+ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+ from playwright.async_api import async_playwright
+ from engine import runner
+ hits=[]
+ class Slow(BaseHTTPRequestHandler):
+  def log_message(self,*a):pass
+  def do_GET(self):
+   hits.append(self.path)
+   if self.path=='/slow':time.sleep(3)
+   self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
+   self.wfile.write(b'<a id=go href=/slow>Go</a><button id=fetch onclick="fetch(\'/slow\')">Load</button>')
+ server=ThreadingHTTPServer(('127.0.0.1',0),Slow);threading.Thread(target=server.serve_forever,daemon=True).start()
+ base=f'http://127.0.0.1:{server.server_port}'
+ async def go():
+  async with async_playwright() as p:
+   browser=await p.chromium.launch();page=await browser.new_page()
+   await page.goto(base+'/before');await page.goto(base+'/')
+   trail=await runner.burst(page,page.locator('#go'),{'type':'burst','value':'click-back'},{**M,'mode':'journey'})
+   await page.wait_for_load_state('networkidle',timeout=6000)  # as the runner does after every action
+   url=page.url
+   # A click that starts only the page's own fetch is cut off as soon as that request leaves, not after a second.
+   await page.goto(base+'/')
+   fetched=await runner.burst(page,page.locator('#fetch'),{'type':'burst','value':'click-back'},{**M,'mode':'journey'})
+   await browser.close();return trail,url,fetched
+ try:trail,url,fetched=asyncio.run(go())
+ finally:server.shutdown()
+ assert [(t['move'],t['result']) for t in trail]==[('click','done'),('back','done')]
+ assert '/slow' in hits and url==base+'/before' and trail[-1]['at_ms']<2500
+ assert [(t['move'],t['result']) for t in fetched]==[('click','done'),('back','done')] and fetched[-1]['at_ms']<900
+
+def test_the_review_sees_the_page_after_a_mistake_as_well_as_the_last_four():
+ from engine.runner import review_observations
+ obs=[{'id':f'step-{i:03d}'} for i in range(10)]
+ acts=[{'type':'burst','burst':[{'move':'double-click'}],'evidence_after':'step-002'},{'type':'click','evidence_after':'step-004'}]
+ assert [o['id'] for o in review_observations({'observations':obs,'actions':acts})]==['step-002','step-006','step-007','step-008','step-009']
+ # A burst whose first move failed has no trail, but the page after it is kept as well.
+ failed=[{'type':'burst','status':'failed','evidence_after':'step-001'}]+acts
+ assert [o['id'] for o in review_observations({'observations':obs,'actions':failed})]==['step-001','step-002','step-006','step-007','step-008','step-009']
+ assert len(review_observations({'observations':obs,'actions':[]}))==4

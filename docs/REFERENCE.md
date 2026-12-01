@@ -62,6 +62,10 @@ A score is arithmetic over the run's own findings, not a benchmark or a field me
 
 The summary is deterministic by default: status, gate, open findings by severity, coverage gaps, the most serious findings and next steps, all read from the record. When an AI worker ran the review it also writes the headline, the prose and the next steps within the same call, and the run states which of the two you are reading. The AI is never asked for a number.
 
+That narrative is written before the critics check the findings. When a critic rejects one, a single further call (`judgment`, allowed one past the budget like the review) writes the narrative again from the critics' decisions, so a rejected claim is never advised as a fix; when nothing is rejected, no call is made. The stored narrative names the findings already rejected when it was written. Whenever that list no longer matches the record, because the rewrite failed or a later decision changed, the summary is assembled from the record instead and says why; the narrative stays in the run JSON.
+
+The review also returns **Not verified in this run**: up to five things the goal or the selected pillars called for that the evidence does not establish, such as a tooltip never opened or a locale the run did not use. They are neither passes nor failures, are kept even when the narrative is set aside, and do not change the gate.
+
 ## Subscription access
 
 Open Settings to check each provider. Authentication uses the provider's installed CLI, not automated ChatGPT/Claude web pages. API-key environment variables are removed from worker processes to respect subscription-only operation.
@@ -99,7 +103,7 @@ Run the helper, sign into a **test account** in the browser it opens, then impor
 .venv/bin/python scripts/capture-persona.py --url https://example.com
 ```
 
-For a site whose login the assistant should exercise itself, fill **Sign-in identifier** and **Sign-in password** on the mission instead. The identifier is typed literally; the password is kept in `data/secrets` and filled by the engine, and exact reflected password text is scrubbed from structured page evidence. Password inputs are masked in screenshots, but other page content, video and traces can still contain secrets. Redaction is not a guarantee; see [privacy and data handling](PRIVACY.md). Setting an identifier also lets that website send its own mutating requests to the mission's allowed domains, which a phone-and-password login needs. Payment, deletion and publishing controls stay refused, and logins that require a one-time code are not supported.
+For a site whose login the assistant should exercise itself, fill **Sign-in identifier** and **Sign-in password** on the mission instead. The identifier is typed literally; the password is kept in `data/secrets` and filled by the engine only on a page of the mission's own domains, never a competitor's, and on an approved local site only at the mission's own origin, not another scheme or port on the same machine. Exact reflected password text is scrubbed from structured page evidence. Password inputs are masked in screenshots, but other page content, video and traces can still contain secrets. Redaction is not a guarantee; see [privacy and data handling](PRIVACY.md). Setting an identifier also lets that website send its own mutating requests to the mission's allowed domains, which a phone-and-password login needs. Payment, deletion and publishing controls stay refused, and logins that require a one-time code are not supported.
 
 The AI does not type passwords or OTPs. Account sessions are stored locally with restricted file permissions. Screenshots, video, traces and DOM snapshots can contain personal page content; keep them private. Image masks cover common password/email/phone inputs, but they are not a comprehensive PII detector.
 
@@ -149,7 +153,7 @@ Each step is exactly one of five keys, plus an optional `name` used only as a la
 - manual: "Sign in as <Account B>"
 ```
 
-- `goal` gives the AI worker one instruction, with an optional `until: {text: "…"}` early stop. Reaching it proves navigation, nothing later. An optional `expect` says what the page must show once it is reached; the worker judges that against the page, and a goal reached short of it fails and is reported as a P2 finding. A goal after any other kind of step reads the page again before it plans, so it never acts on a page an event or a person has since changed. A goal that does not reach its outcome stops every step after it; one reached short of its expectation does not.
+- `goal` gives the AI worker one instruction, with an optional `until: {text: "…"}` early stop. Reaching it proves navigation, nothing later. An optional `expect` says what the page must show once it is reached; the worker judges it `met`, `unmet` or `not_established`. A goal reached short of it fails and is reported as a P2 finding. When the evidence cannot show it either way, such as a tooltip that never appeared, the step reads "No usable evidence": a coverage gap, not a finding. A goal after any other kind of step reads the page again before it plans, so it never acts on a page an event or a person has since changed. A goal that does not reach its outcome stops every step after it; one reached short of its expectation does not.
 - `check` requires a fact to become true once inside `within` seconds, default 10.
 - `hold` requires it to stay true across `for` seconds, sampled about every two seconds. The result reports how many samples were taken over how long, and gaps are recorded rather than smoothed over.
 - `event` acts on the device or the page: `route`, `network`, `speed` with an optional `delay_ms`, a standalone `delay_ms`, `wait`, `home`, `back`, `kill`, `relaunch`, `deep_link` and `open_notification`. A `route` may carry the `speed` and `delay_ms` it is to be measured under; that is one operation, not two.
@@ -249,17 +253,34 @@ Local development sites need approval on the Mac that opens the browser. Create
 
 The file is read for requests; changing it does not require a restart. Entries
 are origins only: scheme, exact hostname and optional port, without paths,
-credentials, queries, fragments or wildcards. Approval applies only when that
-origin is also the mission's starting origin and all resolved addresses are
-loopback. Redirects and resources on other private origins, LAN addresses and
+credentials, queries, fragments or wildcards. Approval applies only when the
+mission's starting origin is approved and all resolved addresses are loopback;
+a second approved origin follows the rule below. Redirects and resources on
+other private origins, LAN addresses and
 cloud metadata addresses remain blocked. The Product Excellence console ports
 remain protected, including an alternate listening port observed by the app.
 The existing `/demo` exception is unchanged. Invalid or absent approval files
 grant no access. A run whose starting address resolves to an unapproved local
 origin is refused before a browser starts, with the exact line to add; a private
 network address or the console's own port is refused with the reason it can
-never be approved. A blocked request is recorded with its reason and leaves
-coverage incomplete.
+never be approved. A blocked request is recorded with a reason that names its
+origin and the line that would approve it, if any; the run summary repeats the
+most common reasons. A blocked request leaves coverage incomplete, so the
+release check is at best `warn`.
+
+A local app often loads from more than one port, such as a front end on
+`http://localhost:3000` that reads images or data from an API on
+`http://localhost:8085`. List both origins. Once the mission's own starting
+origin is approved, another approved origin serves it too when that origin is
+`localhost` or a loopback address such as `127.0.0.1`. A second approved
+hostname, such as `api.shop-test.local`, does not: only the mission's own
+hostname is held to the address it was checked at. Serve such resources from
+`localhost` or a loopback address instead. A mission that starts on a public
+website never reaches an approved local origin. Writes follow the mission's
+mode as usual: an audit stays read-only, and a journey can write to its own
+approved API. Stored sign-in credentials let an audit write only to the
+mission's own domains, so an API under another loopback name takes those writes
+only in a journey.
 
 An approved site is reached only by a browser on this Mac that connects
 directly: a run with a Linux netem profile or an egress route is refused. An
@@ -347,7 +368,7 @@ scenario:
   - check: {no_crash: true}
 ```
 
-CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
+CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The CLI sends the header; a script must send it too, for example `curl -H 'X-PEX-Request: 1' -F file=@mission.yaml http://127.0.0.1:8741/api/import`. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
 
 ### Claude Code skills
 
@@ -374,10 +395,10 @@ CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked
 - Accessibility: axe-core WCAG A/AA checks. Incomplete checks are recorded; automated checks do not establish complete accessibility compliance.
 - SEO/AEO: title, description, canonical presence, robots, JSON-LD parsing, headings and initial/hydrated evidence. JSON-LD parsing and a bundled vocabulary check are not full Schema.org validation.
 - Video: HTML video play/startup, waiting/stalls, dimensions, errors and dropped-frame counters when actual playback occurs. ABR bitrate needs player instrumentation.
-- JavaScript errors: every page error and console error keeps its name, message, source location (file, line and column), page URL, observation step and stack trace. The finding carries the same detail; the review prompt receives only the source location, so prompt size does not grow with stack depth.
+- JavaScript errors: every page error and console error keeps its name, message, source location (file, line and column), page URL, observation step and stack trace. The finding carries the same detail; the review prompt receives only the source location, so prompt size does not grow with stack depth. It receives an event's page URL only when the event was raised on another page than the observation's, usually the page being left, and is told to attribute it to that page and navigation.
 - Scores: derived from the recorded findings and coverage by the fixed rule above, never measured or estimated quality. An unevaluated pillar is not scored rather than zero.
 - CRO and visual judgment: evidence-referenced AI hypotheses; no invented conversion uplift or causal claims.
-- Verification: deterministic findings are confirmed observations. AI findings begin unconfirmed; a critic reviews up to two within the call budget. The critic also sees up to three observations taken just before the finding's own, text cut to 2,000 characters, and the actions between them, so a denied page is judged against the sign-in that preceded it.
+- Verification: deterministic findings are confirmed observations. AI findings begin unconfirmed; a critic reviews up to two within the call budget. Reviewer and critic cite an accessibility requirement by criterion and level with its exceptions: target size is WCAG 2.2 SC 2.5.8 (AA, 24 by 24 CSS pixels or enough spacing, inline links exempt); 44 by 44 is SC 2.5.5 (AAA) and only an optional opportunity. A claim that rests on a product rule the evidence does not establish is reported as an observation asking what the product should do. The critic also sees up to three observations taken just before the finding's own, text cut to 2,000 characters, and the actions between them, so a denied page is judged against the sign-in that preceded it.
 - Release gate: an unconfirmed `info` observation does not warn. An unmet scenario step still does, whatever its severity. A passing gate speaks for this mission only: the summary reads “no blockers found in this mission's verified checks”, not a verdict on a whole release.
 - Service workers: every web run blocks them so each request passes the network policy. A page's own `navigator.serviceWorker.register()` receives an inert registration instead of an error, and each attempt is counted in the observation metric `service_workers_blocked`. AI findings carry an issue key independent of their title; replays receive the earlier issue catalog. Replay uses the original network snapshot and is a separate run; matching findings under compatible conditions are marked reproduced.
 - Automatic replay: when enabled, an open or accepted, non-rejected P0–P2 finding queues one child run using its own mission budget. P3/info findings do not trigger it. Children never trigger another automatic replay. This does not raise severity or relax the release gate: blocking still requires a confirmed, reproduced P0/P1.
@@ -398,7 +419,7 @@ This is an internal engineering release. The full PRD's statistical quality targ
 
 Keyboard input is restricted to navigation: Tab, Escape, the arrow keys, Home, End, PageUp and PageDown. Enter and Space are pressed only on a current link or button named as the target, where they do what a click does and the same payment, publishing and deletion checks apply, plus Enter in a live search input, because some search pages expose no submit control. A key in another case (`ENTER`, `end`) means the same key; a combination such as `Control+Enter` or any other key is refused with the list of accepted keys, rather than risking an unintended form submission. The worker is told why and can choose a different action. Two consecutive refused or malformed actions end the run, and so does an action the policy already refused once in the same goal, tried again however many steps later; the refusals so far are shown to the worker as `refused_in_this_goal`.
 
-The control map a worker chooses from lists links, buttons, form fields, ARIA widgets and `tabindex="0"` regions. It also lists an element whose pointer cursor is the only sign it can be clicked, such as a date picker's day cell whose click its parent handles: the outermost such element with a name of its own, not one inside or around a listed control, not a label and not an SVG shape. `aria-disabled="true"` marks such a control disabled, and a `cursor: not-allowed` cell is left out. An element that scrolls by itself is marked `scrollable`; a `scroll` with it as the target turns the wheel over it, so that region moves and the page does not, and the action records the region's scroll position before and after. A cell scrolled out of its region is not listed until the region is scrolled to it. A `select` names its option by label or by value; a name that matches two options, a disabled option or no option fails the action with the options listed, and no other option is chosen. The default network policy blocks POST/PUT/PATCH/DELETE to prevent account or financial changes; sites using POST for read-only search/data may need a reviewed adapter. Blocked requests are reported so resulting failures are not silently attributed to the product. An unavailable measurement is not a zero; a blocked capability is not a pass.
+The control map a worker chooses from lists links, buttons, form fields, ARIA widgets and `tabindex="0"` regions. It also lists an element whose pointer cursor is the only sign it can be clicked, such as a date picker's day cell whose click its parent handles: the outermost such element with a name of its own, not one inside or around a listed control, not a label and not an SVG shape. `aria-disabled="true"` marks such a control disabled, and a `cursor: not-allowed` cell is left out. An element that scrolls by itself is marked `scrollable`; a `scroll` with it as the target turns the wheel over it, so that region moves and the page does not, and the action records the region's scroll position before and after. A cell scrolled out of its region is not listed until the region is scrolled to it. A `burst` carries out a mistake visitors make, with no pause between its moves: `repeat-click` double-clicks the target (an impatient double submit), `click-back` and `click-reload` click it without waiting for what it starts and then go back or reload as soon as the click's first request has left, a page or the page's own fetch (after at most a second when none leaves), so a slow load is interrupted mid-way, and `back-forward` goes back and forward at once. A burst that clicks is held to every click check, and the target is checked again before each click. The action records each move with its time from the start and its result; a move it could not make, such as a second click on a control that is gone, ends the burst and is recorded. The network policy applies to every request a burst sends. Android has no `burst`. The evidence review sees the page after each of the last two bursts as well as the last four observations (a benchmark review: as well as one page per site), and the run does not yet replay a burst deterministically. A `select` names its option by label or by value; a name that matches two options, a disabled option or no option fails the action with the options listed, and no other option is chosen. The default network policy blocks POST/PUT/PATCH/DELETE to prevent account or financial changes; sites using POST for read-only search/data may need a reviewed adapter. Blocked requests are reported so resulting failures are not silently attributed to the product. An unavailable measurement is not a zero; a blocked capability is not a pass.
 
 ## Tests and delivery record
 

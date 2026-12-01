@@ -189,8 +189,24 @@ def test_review_keeps_console_source_and_leaves_stacks_in_evidence():
     event = prompt_observation(observation, 'review')['console_events'][0]
     assert event['source'] == 'render (https://example.com/app.js:12:5)'
     assert event['message'] == 'boom' and event['name'] == 'TypeError' and event['step'] == 1
-    assert 'stack' not in event and 'page_url' not in event and 'at' not in event
+    assert 'stack' not in event and 'at' not in event
     assert 'stack trace' in REVIEW_NOTE
+
+
+def test_a_console_event_from_the_page_being_left_keeps_that_page():
+    # Navigating away aborts the old page's requests; its messages belong to it, not to the page reached.
+    from engine.prompts import prompt_observation, REVIEW_NOTE
+    left = {'kind': 'error', 'message': 'Request aborted', 'page_url': 'https://example.com/live', 'step': 4}
+    here = {'kind': 'error', 'message': 'Failed to load resource: 500', 'page_url': 'https://example.com/maps', 'step': 4}
+    observation = {'id': 'step-004', 'url': 'https://example.com/maps', 'console_events': [left, here]}
+    for purpose in ('review', 'verify'):
+        events = prompt_observation(observation, purpose)['console_events']
+        assert events[0]['page_url'] == 'https://example.com/live'
+        # The observed page is the default, so an event raised on it loses nothing by omitting it.
+        assert 'page_url' not in events[1] and {**events[1], 'page_url': observation['url']} == here
+    problems = prompt_observation(observation, 'action')['problems']['console']
+    assert problems == ['Request aborted (raised on https://example.com/live)', 'Failed to load resource: 500']
+    assert 'not to the observed page' in REVIEW_NOTE
 
 
 def test_head_projection_compacts_jsonld_within_its_budget():

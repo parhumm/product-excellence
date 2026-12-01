@@ -44,6 +44,67 @@ def test_local_approval_is_exact_and_machine_owned(approval):
     assert not policy.network_allowed(url, m, ['127.0.0.1'])
 
 
+def test_a_second_approved_loopback_origin_serves_an_approved_local_mission(approval):
+    m = {'url': 'http://localhost:3000/', 'allowed_domains': []}
+    api = 'http://localhost:8085/covers/a%20b.jpg'
+    approval.write_text(json.dumps(['http://localhost:3000']))
+    assert not policy.network_allowed(api, m, ['127.0.0.1'])
+    assert policy.refusal(api, m, ['127.0.0.1']) == (
+        f'http://localhost:8085 is a local site that is not approved on this machine. '
+        f'Add "http://localhost:8085" to {approval} and start the run again')
+    approval.write_text(json.dumps(['http://localhost:3000', 'http://localhost:8085', 'http://127.0.0.1:9000',
+                                    'http://[::1]:9001', 'http://other.local', 'http://localhost:8742']))
+    assert policy.network_allowed(api, m, ['127.0.0.1', '::1'])
+    assert policy.network_allowed('http://127.0.0.1:9000/x', m, ['127.0.0.1'])
+    assert policy.network_allowed('http://[::1]:9001/x', m, ['::1'])
+    # Navigation and the journey's own writes reach the same origins the network does, under any loopback name.
+    for other in ['http://127.0.0.1:9000/api', 'http://[::1]:9001/api']:
+        assert policy.allowed_url(other, m)
+        assert policy.mutation_allowed('POST', other, {**m, 'mode': 'journey'})
+        assert not policy.mutation_allowed('POST', other, {**m, 'mode': 'audit'})
+    assert not policy.allowed_url('http://127.0.0.1:9002/api', m)
+    assert not policy.allowed_url('http://other.local/', m)
+    # Stored credentials write only to the mission's own domains, and the password is typed only on its own origin.
+    signed = {**m, 'mode': 'audit', 'login_identifier': 'tester@example.test'}
+    assert policy.mutation_allowed('POST', 'http://localhost:3000/login', signed)
+    assert not policy.mutation_allowed('POST', 'http://127.0.0.1:9000/api', signed)
+    assert policy.credential_origin('http://localhost:3000/login', signed)
+    for other in ['http://127.0.0.1:9000/login', 'http://localhost:8085/login']:
+        assert not policy.credential_origin(other, signed)
+    rival = {'url': 'https://shop.example/', 'allowed_domains': [], 'competitors': ['https://rival.example/'],
+             'login_identifier': 'tester@example.test'}
+    assert policy.credential_origin('https://www.shop.example/login', rival)
+    assert not policy.credential_origin('https://rival.example/login', rival)
+    assert not policy.mutation_allowed('POST', 'https://rival.example/login', rival)
+    # On a local site another scheme is another service, even where it passes the navigation checks.
+    approval.write_text(json.dumps(['http://localhost']))
+    demo = {'url': 'http://localhost/demo', 'allowed_domains': [], 'login_identifier': 'tester@example.test'}
+    assert policy.allowed_url('https://localhost/demo', demo)
+    assert policy.credential_origin('http://localhost/demo/login', demo)
+    assert not policy.credential_origin('https://localhost/demo', demo)
+    built_in = {'url': 'http://127.0.0.1:8085/demo', 'allowed_domains': [], 'login_identifier': 'tester@example.test'}
+    assert not policy.credential_origin('https://127.0.0.1:8085/demo', built_in)
+    # The same holds for a mission on an approved hostname.
+    named = {'url': 'http://shop-test.local/', 'allowed_domains': []}
+    approval.write_text(json.dumps(['http://shop-test.local', 'http://localhost:8085', 'http://other.local',
+                                    'http://localhost:8742']))
+    assert policy.network_allowed(api, named, ['127.0.0.1'])
+    # A second hostname is never held to a checked address, and a console port is never reached.
+    assert not policy.network_allowed('http://other.local/', named, ['127.0.0.1'])
+    assert 'only localhost or a loopback address' in policy.refusal('http://other.local/', named, ['127.0.0.1'])
+    assert not policy.network_allowed('http://localhost:8742/api/state', named, ['127.0.0.1'])
+    assert "console's own port" in policy.refusal('http://localhost:8742/api/state', named, ['127.0.0.1'])
+    assert 'private network' in policy.refusal('http://localhost:8085/', named, ['127.0.0.1', '10.0.0.1'])
+    # Writes still follow the mode: an audit stays read-only, a journey reaches its own API.
+    approval.write_text(json.dumps(['http://localhost:3000', 'http://localhost:8085']))
+    assert not policy.mutation_allowed('POST', api, {**m, 'mode': 'audit'})
+    assert policy.mutation_allowed('POST', api, {**m, 'mode': 'journey'})
+    # A mission that does not start on an approved local site reaches none of them.
+    public = {'url': 'https://shop.example/', 'allowed_domains': []}
+    assert not policy.network_allowed(api, public, ['127.0.0.1'])
+    assert 'reached only by a mission that starts on an approved local site' in policy.refusal(api, public, ['127.0.0.1'])
+
+
 @pytest.mark.parametrize('contents', ['{}', 'null', 'broken', '[12]',
     '["http://shop-test.local/path"]', '["http://shop-test.local?x=1"]',
     '["http://shop-test.local#x"]', '["http://*.local"]'])
@@ -140,7 +201,7 @@ def test_real_runner_local_site_and_cross_port_subresource(tmp_path, monkeypatch
         denied = run('unapproved')
         assert denied['status'] == 'blocked'
         assert 'local-sites.json' in denied['error']
-        assert denied['blocked_request_log'][0]['reason'].startswith('Private address blocked')
+        assert denied['blocked_request_log'][0]['reason'].startswith(f'http://127.0.0.1:{site.server_port} is a local site that is not approved')
         assert not requests
         approval.write_text(json.dumps([url]))
         permitted = run('approved')
@@ -156,6 +217,14 @@ def test_real_runner_local_site_and_cross_port_subresource(tmp_path, monkeypatch
         assert not any(port == other.server_port for port, _ in requests)
         assert any('/private' in b['url'] for b in permitted['blocked_request_log'])
         assert permitted['gate'] == 'warn'  # A blocked resource is incomplete coverage, never a clean pass.
+        # The summary names the blocked origin and the line that would approve it.
+        other_origin = f'http://127.0.0.1:{other.server_port}'
+        assert any(f'Add "{other_origin}" to {approval}' in fact for fact in permitted['executive_summary']['facts'])
+        # Approving that second loopback origin as well lets the page's own resource load.
+        approval.write_text(json.dumps([url, other_origin]))
+        both = run('both')
+        assert both['status'] == 'completed', both.get('error')
+        assert (other.server_port, '/private') in requests and not both.get('blocked_request_log')
     finally:
         for server in [site, other]:
             server.shutdown()

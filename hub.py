@@ -110,7 +110,7 @@ async def invalid(request,e):return JSONResponse({'detail':'Invalid record field
 @app.middleware('http')
 async def boundary(request,call_next):
     if request.method not in ('GET','HEAD','OPTIONS'):
-        if request.headers.get('x-pex-request')!='1':return JSONResponse({'detail':'Missing same-origin request header'},403)
+        if request.headers.get('x-pex-request')!='1':return JSONResponse({'detail':'Missing header X-PEX-Request: 1. The CLI sends it; a script that calls the API must send it too.'},403)
         if request.headers.get('origin') and request.headers['origin']!=str(request.base_url).rstrip('/'):return JSONResponse({'detail':'Cross-origin request blocked'},403)
         if '/hub/artifacts/' not in request.url.path:
             body=bytearray()

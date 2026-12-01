@@ -82,7 +82,7 @@ async def local_boundary(request,call_next):
     from engine.policy import CONSOLE_PORTS
     if request.scope.get('server'):CONSOLE_PORTS.add(request.scope['server'][1])
     if request.url.hostname not in ('127.0.0.1','localhost','::1','testserver'):return JSONResponse({'detail':'Local access only. Use an SSH tunnel for a VPS.'},403)
-    if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('x-pex-request')!='1':return JSONResponse({'detail':'Missing same-origin request header'},403)
+    if request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('x-pex-request')!='1':return JSONResponse({'detail':'Missing header X-PEX-Request: 1. The CLI sends it; a script that calls the API must send it too.'},403)
     origin=request.headers.get('origin')
     if origin and origin!=str(request.base_url).rstrip('/'):return JSONResponse({'detail':'Cross-origin request blocked'},403)
     token=hub.WORKSPACE.set(request.headers.get('x-pex-workspace',''))

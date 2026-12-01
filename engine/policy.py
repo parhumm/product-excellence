@@ -67,20 +67,44 @@ def origin(url):
         return u.scheme,u.hostname.lower(),port
     except ValueError:return None
 
-def approved_local_site(url,mission):
-    """Machine-local approval of one exact origin; missions and imports cannot grant it."""
-    target=origin(url)
-    if not target or target!=origin(mission.get('url','')) or target[2] in CONSOLE_PORTS:return False
+def approved_origins():
+    """The exact origins approved on this machine; an unreadable or invalid file approves none."""
     try:
         entries=json.loads(LOCAL_SITES.read_text())
-        if not isinstance(entries,list):return False
-        for entry in entries:
-            if not isinstance(entry,str):continue
-            u=urlsplit(entry)
-            if u.path not in ('','/') or u.query or u.fragment:continue
-            if origin(entry)==target:return True
-    except (OSError,ValueError):pass
-    return False
+        if not isinstance(entries,list):return set()
+        return {origin(e) for e in entries if isinstance(e,str) and (u:=urlsplit(e)).path in ('','/') and not u.query and not u.fragment}-{None}
+    except (OSError,ValueError):return set()
+
+def loopback_name(host):
+    """localhost or a loopback address: no resolver can send the browser elsewhere for it."""
+    if host=='localhost':return True
+    try:return ipaddress.ip_address(host).is_loopback
+    except ValueError:return False
+
+def approved_local_site(url,mission):
+    """Machine-local approval of exact origins; missions and imports cannot grant it. The mission's own
+    origin must be approved. Another approved origin serves it too, such as a development API on its own
+    port, when that origin is localhost or a loopback address: only the mission's own hostname is held
+    to the address it was checked at, so a second approved hostname is not reached."""
+    target,own=origin(url),origin(mission.get('url',''))
+    if not target or not own or target[2] in CONSOLE_PORTS or own[2] in CONSOLE_PORTS:return False
+    approved=approved_origins()
+    return own in approved and target in approved and (target==own or loopback_name(target[1]))
+
+def refusal(url,mission,found):
+    """Why a request to a non-public address is refused, naming its origin and what would approve it."""
+    target=origin(url)
+    if not target:return 'Private address blocked'
+    scheme,host,port=target
+    name=f"{scheme}://{'['+host+']' if ':' in host else host}"+('' if port==(443 if scheme=='https' else 80) else f':{port}')
+    if port in CONSOLE_PORTS:return f"{name} is this console's own port, which is never tested"
+    try:local=bool(found) and all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in found)
+    except ValueError:local=False
+    if not local:return f'{name} resolves to a private network address. Only a loopback test origin can be approved, in {LOCAL_SITES}'
+    if target!=origin(mission.get('url','')):
+        if not approved_local_site(mission.get('url',''),mission):return f'{name} is a local site, reached only by a mission that starts on an approved local site'
+        if not loopback_name(host):return f"{name} is a local hostname. Besides the mission's own origin, only localhost or a loopback address can be approved"
+    return f'{name} is a local site that is not approved on this machine. Add "{name}" to {LOCAL_SITES} and start the run again'
 
 def network_allowed(url,mission,addresses):
     """Approval reaches only loopback, never another private network or metadata service."""

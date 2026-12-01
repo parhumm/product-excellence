@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **A local app can load from a second approved port.** When the mission's own
+  local origin is approved, another approved `localhost` or loopback-address
+  origin serves it too, such as an API that serves images or data on its own
+  port. A second approved hostname still does not, because only the mission's
+  own hostname is held to the address it was checked at. A public mission never
+  reaches an approved local origin, and console ports stay protected.
+- **A blocked request says why, by origin.** Each refusal names the origin and,
+  when it can be approved, the exact line to add to `local-sites.json` at its
+  real path under `PEX_DATA`. The run summary repeats the most common reasons,
+  so a `warn` caused by the harness reads as one.
+- **A write without `X-PEX-Request: 1` names the header.** The console and the
+  team server answer with the header to send, and the reference shows a `curl`
+  import.
+
 ## 1.12.0 — 2026-12-01
 
 - **Text checks read long pages in full.** A `text`, `text_absent` or

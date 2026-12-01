@@ -249,17 +249,32 @@ Local development sites need approval on the Mac that opens the browser. Create
 
 The file is read for requests; changing it does not require a restart. Entries
 are origins only: scheme, exact hostname and optional port, without paths,
-credentials, queries, fragments or wildcards. Approval applies only when that
-origin is also the mission's starting origin and all resolved addresses are
-loopback. Redirects and resources on other private origins, LAN addresses and
+credentials, queries, fragments or wildcards. Approval applies only when the
+mission's starting origin is approved and all resolved addresses are loopback;
+a second approved origin follows the rule below. Redirects and resources on
+other private origins, LAN addresses and
 cloud metadata addresses remain blocked. The Product Excellence console ports
 remain protected, including an alternate listening port observed by the app.
 The existing `/demo` exception is unchanged. Invalid or absent approval files
 grant no access. A run whose starting address resolves to an unapproved local
 origin is refused before a browser starts, with the exact line to add; a private
 network address or the console's own port is refused with the reason it can
-never be approved. A blocked request is recorded with its reason and leaves
-coverage incomplete.
+never be approved. A blocked request is recorded with a reason that names its
+origin and the line that would approve it, if any; the run summary repeats the
+most common reasons. A blocked request leaves coverage incomplete, so the
+release check is at best `warn`.
+
+A local app often loads from more than one port, such as a front end on
+`http://localhost:3000` that reads images or data from an API on
+`http://localhost:8085`. List both origins. Once the mission's own starting
+origin is approved, another approved origin serves it too when that origin is
+`localhost` or a loopback address such as `127.0.0.1`. A second approved
+hostname, such as `api.shop-test.local`, does not: only the mission's own
+hostname is held to the address it was checked at. Serve such resources from
+`localhost` or a loopback address instead. A mission that starts on a public
+website never reaches an approved local origin. Writes follow the mission's
+mode as usual: an audit stays read-only, and a journey can write to its own
+approved API.
 
 An approved site is reached only by a browser on this Mac that connects
 directly: a run with a Linux netem profile or an egress route is refused. An
@@ -347,7 +362,7 @@ scenario:
   - check: {no_crash: true}
 ```
 
-CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
+CLI exit codes after `run --wait`: 0 completed/pass, 1 completed/warn, 2 blocked/failed/cancelled or a blocking gate. API documentation is at **http://127.0.0.1:8741/docs**. Mutating API calls require `X-PEX-Request: 1`; cross-origin requests are rejected. The CLI sends the header; a script must send it too, for example `curl -H 'X-PEX-Request: 1' -F file=@mission.yaml http://127.0.0.1:8741/api/import`. The team server's `/hub/health` returns its version alongside `ok`, which is how a deploy is confirmed from another machine.
 
 ### Claude Code skills
 

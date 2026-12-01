@@ -133,13 +133,7 @@ async def unapproved_local(mission):
     if not target:return ''
     try:found=await asyncio.wait_for(addresses(target[1],target[2]),5)
     except Exception:return ''
-    if network_allowed(mission['url'],mission,found):return ''
-    scheme,host,port=target
-    name=f"{scheme}://{'['+host+']' if ':' in host else host}"+('' if port==(443 if scheme=='https' else 80) else f':{port}')
-    if port in policy.CONSOLE_PORTS:return f'{name} is this console\'s own port, which is never tested'
-    if not all(ipaddress.ip_address(a.split('%')[0]).is_loopback for a in found):
-        return f'{name} resolves to a private network address. Only a loopback test origin can be approved, in {policy.LOCAL_SITES}'
-    return f'{name} is a local site that is not approved on this machine. Add "{name}" to {policy.LOCAL_SITES} and start the run again'
+    return '' if network_allowed(mission['url'],mission,found) else policy.refusal(mission['url'],mission,found)
 
 class StopRun(Exception): pass
 def first_frame(stack):
@@ -539,8 +533,7 @@ class Runner:
                         resolved[host]=await addresses(host,u.port or (443 if u.scheme=='https' else 80))
                     except Exception:return await route.abort('namenotresolved')
                 reason=''
-                if not network_allowed(req.url,m,resolved[host]):
-                    reason='Private address blocked: approve an exact loopback test origin in this Mac\'s data/local-sites.json. Other private networks and console ports remain blocked.'
+                if not network_allowed(req.url,m,resolved[host]):reason=policy.refusal(req.url,m,resolved[host])
                 elif req.is_navigation_request() and not allowed_url(req.url,m):reason='Navigation outside the approved target'
                 elif not mutation_allowed(req.method,req.url,m,bool(supplied)):reason='Mutating method blocked'
                 if reason:

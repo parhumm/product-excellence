@@ -1,4 +1,5 @@
 """Shared outcome rules used by the worker, reports and release comparisons."""
+from collections import Counter
 # Deductions for the per-pillar rating. They express recorded severity, not measured
 # business impact, so the basis text below travels with every score.
 WEIGHT={'P0':40,'P1':40,'P2':15,'P3':5,'info':0}
@@ -155,7 +156,10 @@ def executive_summary(run):
     if notes:facts.append(f"{notes} informational note{'s' if notes>1 else ''}, kept with the findings; no action needed.")
     if gaps:facts.append('Not evaluated: '+', '.join(gaps)+'.')
     if run.get('evaluation_error'):facts.append('AI evaluation incomplete: '+str(run['evaluation_error']))
-    if run.get('policy_blocked_requests'):facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.')
+    if run.get('policy_blocked_requests'):
+        # The reasons name the origin and what would approve it, so a reader can tell a harness limit from a site fault.
+        why=Counter(str(b['reason']) for b in run.get('blocked_request_log') or [] if b.get('reason')).most_common(2)
+        facts.append(str(run['policy_blocked_requests'])+' requests were blocked by the browser policy.'+''.join(f' {n}: {r}.' for r,n in why))
     # Notes alone on a clean run leave nothing to do, whatever the narrative suggests for them.
     steps=[] if notes and gate(run)=='pass' else [str(s).strip() for s in (narrative.get('next_steps') or []) if str(s).strip()][:5]
     if not steps:

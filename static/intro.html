@@ -55,7 +55,7 @@ h1,h2,h3,p{margin-top:0}h1,h2,h3{letter-spacing:-.035em;line-height:1.02;text-wr
 .hero h1{max-width:9ch;margin-bottom:1.5rem;font-size:clamp(3.3rem,7vw,6.8rem);font-weight:700;letter-spacing:-.065em;line-height:.88}.hero h1 span{color:var(--on-green-muted)}
 .hero-copy{max-width:39rem;margin-bottom:1.7rem;color:var(--on-green-muted);font-size:clamp(1.08rem,1.3vw,1.3rem);line-height:1.52}.hero-copy strong{color:var(--on-green);font-weight:600}
 .actions{display:flex;flex-wrap:wrap;gap:.8rem}.microproof{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;margin:1.5rem 0 0;padding:0;list-style:none;color:var(--on-green-muted);font-size:.77rem}.microproof li::before{content:"✓";margin-right:.4rem;color:var(--lime);font-weight:700}
-.product-shot{margin:0;transform:rotate(.6deg)}.product-shot img{width:100%;border:1px solid var(--line-dark);border-radius:7px;background:var(--paper-strong);box-shadow:0 2rem 5rem oklch(14% .04 155/.3)}.product-shot figcaption{margin-top:.85rem;color:var(--on-green-muted);font-size:.74rem}
+.product-shot{margin:0}.product-shot .video-frame{border-color:var(--line-dark);border-radius:7px;box-shadow:0 2rem 5rem oklch(14% .04 155/.3)}.product-shot figcaption{margin-top:.85rem;color:var(--on-green-muted);font-size:.74rem}
 
 /* Page sections */
 section{padding-block:clamp(4.5rem,9vw,8rem)}
@@ -123,8 +123,8 @@ pre{margin:0 0 1.25rem;padding:1.4rem;overflow:auto;border:1px solid var(--line-
         <ul class="microproof" aria-label="Product facts"><li>Apache 2.0</li><li>Runs locally on macOS</li><li>No API keys</li></ul>
       </div>
       <figure class="product-shot">
-        <img src="/static/intro/02-run.png" width="1440" height="1000" alt="A completed Product Excellence run with an executive summary, evidence-backed scores and next steps">
-        <figcaption>Actual run output. Every score leads back to recorded findings and browser evidence.</figcaption>
+        <div class="video-frame"><iframe src="https://www.youtube-nocookie.com/embed/AWtWSoCDY8U" title="Product Excellence in two minutes" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>
+        <figcaption>Product Excellence in two minutes, narrated in English. <a href="https://www.youtube.com/watch?v=AWtWSoCDY8U&amp;list=PLDLcQiEYr4ew" rel="noopener">Watch on YouTube</a></figcaption>
       </figure>
     </div>
   </div>

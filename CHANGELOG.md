@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 — 2026-12-02
 
 - **The summary follows the critics.** When a critic rejects a finding, the AI
   summary is written again from the critics' decisions, so it never advises
